@@ -9,6 +9,7 @@ const colors = $("#colors");
 let room = null;
 let playerToken = null;
 let pollTimer = null;
+let setupDraft = null;
 
 $("#show-create").addEventListener("click", () => switchMode("create"));
 $("#show-join").addEventListener("click", () => switchMode("join"));
@@ -43,6 +44,7 @@ async function send(url, method, body, callback) {
 }
 function saveSession(data) {
   room = data.room; playerToken = data.playerToken;
+  setupDraft = null;
   // sessionStorage is isolated per browser tab. localStorage made every tab
   // become the same player after one tab created a room.
   sessionStorage.setItem("color-track-session", JSON.stringify({ code: room.code, playerToken }));
@@ -58,6 +60,7 @@ function startPolling() {
 }
 function render(nextRoom) {
   room = nextRoom;
+  if (!room.started && setupDraft === null && room.tiles) setupDraft = [...room.tiles];
   const me = room.players.find((player) => player.token === playerToken);
   $("#game-code").textContent = `Комната: ${room.code}`;
   $("#players-info").textContent = `${room.players.length}/2 игрока`;
@@ -67,7 +70,8 @@ function render(nextRoom) {
   else $("#turn-status").textContent = room.turn === (room.players.indexOf(me) + 1) ? "Ваш ход — выберите цвет." : "Ход соперника...";
   $("#game").classList.toggle("your-turn", room.started && !room.winner && room.turn === (room.players.indexOf(me) + 1));
   if (room.lastMove && !room.winner) status.textContent = `Вы пошли: ${room.lastMove}`;
-  board.innerHTML = (room.tiles || []).map((color, index) => {
+  const displayedTiles = !room.started && setupDraft ? setupDraft : room.tiles;
+  board.innerHTML = (displayedTiles || []).map((color, index) => {
     const opponentHere = room.opponentPosition === index;
     const finish = index === room.tiles.length - 1;
     return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""} ${!room.started ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
@@ -97,12 +101,16 @@ function showVictory(isWinner) {
 async function move(color) { await send(`/api/rooms/${room.code}/move`, "POST", { playerToken, color }, (data) => render(data.room)); }
 let selectedSetupColor = null;
 function chooseSetupColor(index) {
-  if (!selectedSetupColor || !room.tiles) return;
-  room.tiles[index] = selectedSetupColor;
+  if (!selectedSetupColor || !setupDraft) return;
+  setupDraft[index] = selectedSetupColor;
   render(room);
 }
 function finishSetup() {
-  send(`/api/rooms/${room.code}/setup`, "POST", { playerToken, colors: room.tiles }, (data) => render(data.room));
+  if (!setupDraft) return;
+  send(`/api/rooms/${room.code}/setup`, "POST", { playerToken, colors: setupDraft }, (data) => {
+    setupDraft = [...data.room.tiles];
+    render(data.room);
+  });
 }
 async function leaveGame() {
   if (room) await send(`/api/rooms/${room.code}/leave`, "POST", { playerToken }, () => {});
@@ -115,6 +123,6 @@ if (saved) {
   playerToken = saved.playerToken;
   fetch(api(`/api/rooms/${saved.code}?playerToken=${encodeURIComponent(playerToken)}`)).then(async (response) => {
     if (!response.ok) return;
-    const data = await response.json(); room = data.room; lobby.hidden = true; game.hidden = false; render(room); startPolling();
+    const data = await response.json(); room = data.room; setupDraft = null; lobby.hidden = true; game.hidden = false; render(room); startPolling();
   });
 }
