@@ -55,27 +55,31 @@ function startPolling() {
   clearInterval(pollTimer);
   pollTimer = setInterval(async () => {
     if (!room) return;
-    const response = await fetch(api(`/api/rooms/${room.code}?playerToken=${encodeURIComponent(playerToken)}`));
-    if (response.ok) { room = (await response.json()).room; render(room); }
+    const response = await fetch(api(`/api/rooms/${room.code}?playerToken=${encodeURIComponent(playerToken)}`), { cache: "no-store" });
+    if (response.ok) render((await response.json()).room);
   }, 700);
 }
 function render(nextRoom) {
+  if (room?.code === nextRoom.code && Number.isInteger(room.revision) && Number.isInteger(nextRoom.revision) && nextRoom.revision < room.revision) return;
   room = nextRoom;
   if (!room.started && setupDraft === null && room.tiles) setupDraft = [...room.tiles];
   const me = room.players.find((player) => player.token === playerToken);
   $("#game-code").textContent = `Комната: ${room.code}`;
   $("#players-info").textContent = `${room.players.length}/2 игрока`;
-  $("#board-title").textContent = room.started ? "Поле соперника" : "Поле соперника для расстановки";
+  $("#board-title").textContent = room.winner
+    ? "Ваше поле — по нему двигалась ваша фишка"
+    : room.started ? "Поле соперника" : "Поле соперника для расстановки";
   if (!room.started) $("#turn-status").textContent = room.players.length < 2 ? "Ожидаем второго игрока..." : (room.setupComplete ? `Расстановка сохранена. Готовы: ${room.setupPlayers}/2` : "Расставьте цвета для поля соперника.");
   else if (room.winner) $("#turn-status").textContent = room.winner === playerToken ? "Вы победили!" : "Победил соперник.";
   else $("#turn-status").textContent = room.turn === (room.players.indexOf(me) + 1) ? "Ваш ход — выберите цвет." : "Ход соперника...";
   $("#game").classList.toggle("your-turn", room.started && !room.winner && room.turn === (room.players.indexOf(me) + 1));
   if (room.lastMove && !room.winner) status.textContent = `Вы пошли: ${room.lastMove}`;
   const displayedTiles = !room.started && setupDraft ? setupDraft : room.tiles;
+  const displayedPosition = room.winner ? me?.position : room.opponentPosition;
   board.innerHTML = (displayedTiles || []).map((color, index) => {
-    const opponentHere = room.opponentPosition === index;
-    const finish = index === room.tiles.length - 1;
-    return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""} ${!room.started ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
+    const playerHere = displayedPosition === index;
+    const finish = index === displayedTiles.length - 1;
+    return `<div class="tile color-${color} ${playerHere ? "opponent" : ""} ${!room.started && !room.winner ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${playerHere ? "●" : finish ? "🏁" : index + 1}</div>`;
   }).join("");
   const availableColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
   const setupMode = !room.started && room.players.length === 2;
@@ -90,14 +94,16 @@ function render(nextRoom) {
   }));
   if (setupMode) board.querySelectorAll(".setup-tile").forEach((tile) => tile.addEventListener("click", () => chooseSetupColor(Number(tile.dataset.index))));
   $("#finish-setup").hidden = !setupMode || room.setupComplete;
+  colors.hidden = Boolean(room.winner);
+  $("#game-hint").hidden = Boolean(room.winner);
   $("#game-hint").textContent = setupMode ? "Выберите цвет и нажмите на плитки, чтобы расставить поле, по которому будет ходить соперник." : "Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.";
   if (room.winner) showVictory(room.winner === playerToken);
+  else $("#victory").hidden = true;
 }
 function showVictory(isWinner) {
   $("#victory-message").textContent = isWinner ? "Победа!" : "Соперник победил.";
-  const readyTokens = room.readyTokens || [];
-  const iAmReady = readyTokens.includes(playerToken) || room.ready;
-  const opponentIsReady = readyTokens.some((token) => token !== playerToken);
+  const iAmReady = room.ready === true;
+  const opponentIsReady = room.opponentReady === true;
   $("#ready-status").textContent = room.readyPlayers === 2
     ? "Оба готовы — начинаем раунд."
     : iAmReady
@@ -109,10 +115,12 @@ function showVictory(isWinner) {
   $("#continue-game").textContent = iAmReady ? "Вы готовы — ждём соперника" : "Продолжить";
   // Readiness belongs to the current player only. Do not let another player's
   // confirmation disable this player's button; only lock it during our request.
-  $("#continue-game").disabled = readyRequestPending || iAmReady;
+  // Keep this clickable after one player is ready. The server treats ready
+  // as idempotent, so a stale client state cannot block the other player.
+  $("#continue-game").disabled = readyRequestPending || room.canContinue === false;
 }
 async function continueGame() {
-  if (!room || readyRequestPending) return;
+  if (!room || !room.winner || room.canContinue === false || readyRequestPending) return;
   readyRequestPending = true;
   $("#continue-game").disabled = true;
   try {

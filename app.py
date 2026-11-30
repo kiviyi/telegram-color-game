@@ -38,6 +38,7 @@ class Room:
     winner: str | None = None
     turn: int | None = None
     last_move: dict[str, str] = field(default_factory=dict)
+    revision: int = 0
 
 
 def make_code() -> str:
@@ -54,15 +55,18 @@ def find_player(room: Room, token: str) -> Player | None:
 def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
     me_index = next((i for i, player in enumerate(room.players) if player.token == token), None)
     opponent = room.players[1 - me_index] if me_index is not None and len(room.players) == 2 else None
-    # Always send the other player's field, never the requesting player's own field.
-    visible_field = opponent.field if opponent else None
     current_player = find_player(room, token) if token else None
+    # In the active round each player sees the opponent's field. After the
+    # round, reveal the field their own piece moved across.
+    visible_field = (
+        current_player.field if room.winner and current_player
+        else opponent.field if opponent
+        else None
+    )
     return {
         "code": room.code,
-        # During setup the player edits the opponent's field. Once the game
-        # starts this is also the field the player sees while taking a turn.
         "tiles": visible_field,
-        "visibleFieldOwner": opponent.token if opponent else None,
+        "visibleFieldOwner": current_player.token if room.winner and current_player else (opponent.token if opponent else None),
         "tilesCount": room.tiles_count,
         "colorsCount": room.colors_count,
         "started": room.started,
@@ -75,11 +79,13 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
         ],
         "opponentPosition": opponent.position if opponent else None,
         "ready": find_player(room, token).ready if token and find_player(room, token) else False,
+        "canContinue": bool(room.winner and current_player and not current_player.ready),
         "readyPlayers": sum(player.ready for player in room.players),
-        "readyTokens": [player.token for player in room.players if player.ready],
+        "opponentReady": opponent.ready if opponent else False,
         "lastMove": room.last_move.get(token) if token else None,
         "setupComplete": current_player.setup_complete if current_player else False,
         "setupPlayers": sum(player.setup_complete for player in room.players),
+        "revision": room.revision,
     }
 
 
@@ -96,12 +102,25 @@ def reset_round(room: Room) -> None:
 
 @app.get("/")
 def index():
-    return send_from_directory(WEB_DIR, "index.html")
+    response = send_from_directory(WEB_DIR, "index.html")
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 
 @app.get("/<path:filename>")
 def static_files(filename):
-    return send_from_directory(WEB_DIR, filename)
+    response = send_from_directory(WEB_DIR, filename)
+    if filename.endswith((".js", ".css")):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
+@app.after_request
+def prevent_api_caching(response):
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 
 @app.get("/api/health")
@@ -152,6 +171,7 @@ def join_room(code: str):
         token = secrets.token_urlsafe(16)
         room.players.append(Player(token=token, field=[random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]))
         room.started = False
+        room.revision += 1
         return jsonify({"room": room_view(room, token), "playerToken": token})
 
 
@@ -200,6 +220,7 @@ def move(code: str):
             # The client displays the win animation, then asks for a fresh round.
         else:
             room.turn = 2 if room.turn == 1 else 1
+        room.revision += 1
         return jsonify({"room": room_view(room, token)})
 
 
@@ -227,6 +248,7 @@ def setup(code: str):
         if len(room.players) == 2 and all(current.setup_complete for current in room.players):
             room.started = True
             room.turn = random.randint(1, 2)
+        room.revision += 1
         return jsonify({"room": room_view(room, token)})
 
 
@@ -246,6 +268,7 @@ def ready(code: str):
             player.ready = True
             if len(room.players) == 2 and all(current.ready for current in room.players):
                 reset_round(room)
+            room.revision += 1
         return jsonify({"room": room_view(room, token)})
 
 
@@ -268,6 +291,8 @@ def leave(code: str):
             room.last_move = {}
             room.players[0].ready = False
             room.players[0].setup_complete = False
+        if code in rooms:
+            room.revision += 1
         return jsonify({"ok": True})
 
 
