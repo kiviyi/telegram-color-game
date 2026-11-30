@@ -23,6 +23,7 @@ class Player:
     token: str
     field: list[str]
     position: int = 0
+    ready: bool = False
 
 
 @dataclass
@@ -34,6 +35,7 @@ class Room:
     started: bool = False
     winner: str | None = None
     turn: int | None = None
+    last_move: dict[str, str] = field(default_factory=dict)
 
 
 def make_code() -> str:
@@ -67,6 +69,9 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
             for index, player in enumerate(room.players)
         ],
         "opponentPosition": opponent.position if opponent else None,
+        "ready": find_player(room, token).ready if token and find_player(room, token) else False,
+        "readyPlayers": sum(player.ready for player in room.players),
+        "lastMove": room.last_move.get(token) if token else None,
     }
 
 
@@ -74,8 +79,10 @@ def reset_round(room: Room) -> None:
     for player in room.players:
         player.field = [random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]
         player.position = 0
+        player.ready = False
     room.winner = None
     room.turn = random.randint(1, 2)
+    room.last_move = {}
 
 
 @app.get("/")
@@ -105,7 +112,15 @@ def create_room():
         return jsonify({"error": "Плитки: 5-100; цвета: 2-8"}), 400
 
     with rooms_lock:
-        code = make_code()
+        requested_code = str(payload.get("roomCode", "")).strip()
+        if requested_code:
+            if not requested_code.isdigit() or len(requested_code) != 6:
+                return jsonify({"error": "Код комнаты должен содержать 6 цифр"}), 400
+            if requested_code in rooms:
+                return jsonify({"error": "Комната с таким кодом уже существует"}), 409
+            code = requested_code
+        else:
+            code = make_code()
         token = secrets.token_urlsafe(16)
         room = Room(
             code=code,
@@ -169,7 +184,9 @@ def move(code: str):
         candidates = [i for i, color in enumerate(player.field) if color == selected_color and i != player.position]
         if not candidates:
             return jsonify({"error": "На поле нет другой плитки этого цвета"}), 400
+        previous_position = player.position
         player.position = min(candidates, key=lambda i: (abs(i - player.position), -i))
+        room.last_move[player.token] = "ближе" if player.position > previous_position else "дальше"
         if player.position == room.tiles_count - 1:
             room.winner = player.token
             # The client displays the win animation, then asks for a fresh round.
@@ -178,8 +195,8 @@ def move(code: str):
         return jsonify({"room": room_view(room, token)})
 
 
-@app.post("/api/rooms/<code>/restart")
-def restart(code: str):
+@app.post("/api/rooms/<code>/ready")
+def ready(code: str):
     token = (request.get_json(silent=True) or {}).get("playerToken", "")
     with rooms_lock:
         room = rooms.get(code)
@@ -187,9 +204,35 @@ def restart(code: str):
             return jsonify({"error": "Комната не найдена"}), 404
         if find_player(room, token) is None:
             return jsonify({"error": "Игрок не найден"}), 403
+        player = find_player(room, token)
+        if player is None:
+            return jsonify({"error": "Игрок не найден"}), 403
         if room.winner:
-            reset_round(room)
+            player.ready = True
+            if len(room.players) == 2 and all(current.ready for current in room.players):
+                reset_round(room)
         return jsonify({"room": room_view(room, token)})
+
+
+@app.post("/api/rooms/<code>/leave")
+def leave(code: str):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        room = rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        if find_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        room.players = [player for player in room.players if player.token != token]
+        if not room.players:
+            del rooms[code]
+        else:
+            room.started = False
+            room.winner = None
+            room.turn = None
+            room.last_move = {}
+            room.players[0].ready = False
+        return jsonify({"ok": True})
 
 
 if __name__ == "__main__":
