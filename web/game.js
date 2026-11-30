@@ -2,6 +2,7 @@ const $ = (selector) => document.querySelector(selector);
 const API_BASE = "";
 const api = (path) => `${API_BASE}${path}`;
 const status = $("#status");
+const gameMenu = $("#game-menu");
 const lobby = $("#lobby");
 const game = $("#game");
 const board = $("#board");
@@ -11,6 +12,20 @@ let playerToken = null;
 let pollTimer = null;
 let setupDraft = null;
 let readyRequestPending = false;
+
+$(".game-option.available").addEventListener("click", () => openGame());
+$("#back-to-menu").addEventListener("click", () => {
+  gameMenu.hidden = false;
+  lobby.hidden = true;
+  status.hidden = true;
+  $("#back-to-menu").hidden = true;
+});
+function openGame() {
+  gameMenu.hidden = true;
+  lobby.hidden = false;
+  status.hidden = false;
+  $("#back-to-menu").hidden = false;
+}
 
 $("#show-create").addEventListener("click", () => switchMode("create"));
 $("#show-join").addEventListener("click", () => switchMode("join"));
@@ -49,7 +64,7 @@ function saveSession(data) {
   // sessionStorage is isolated per browser tab. localStorage made every tab
   // become the same player after one tab created a room.
   sessionStorage.setItem("color-track-session", JSON.stringify({ code: room.code, playerToken }));
-  lobby.hidden = true; game.hidden = false; startPolling();
+  gameMenu.hidden = true; lobby.hidden = true; status.hidden = false; game.hidden = false; $("#back-to-menu").hidden = true; startPolling();
 }
 function startPolling() {
   clearInterval(pollTimer);
@@ -159,7 +174,7 @@ function finishSetup() {
 async function leaveGame() {
   if (room) await send(`/api/rooms/${room.code}/leave`, "POST", { playerToken }, () => {});
   clearInterval(pollTimer); room = null; playerToken = null;
-  sessionStorage.removeItem("color-track-session"); game.hidden = true; lobby.hidden = false; $("#victory").hidden = true; status.textContent = "Вы вышли из игры.";
+  sessionStorage.removeItem("color-track-session"); game.hidden = true; gameMenu.hidden = false; lobby.hidden = true; $("#back-to-menu").hidden = true; $("#victory").hidden = true; status.hidden = true; status.textContent = "Вы вышли из игры.";
 }
 
 const saved = JSON.parse(sessionStorage.getItem("color-track-session") || "null");
@@ -167,6 +182,6 @@ if (saved) {
   playerToken = saved.playerToken;
   fetch(api(`/api/rooms/${saved.code}?playerToken=${encodeURIComponent(playerToken)}`)).then(async (response) => {
     if (!response.ok) return;
-    const data = await response.json(); room = data.room; setupDraft = null; lobby.hidden = true; game.hidden = false; render(room); startPolling();
+    const data = await response.json(); room = data.room; setupDraft = null; gameMenu.hidden = true; lobby.hidden = true; status.hidden = false; $("#back-to-menu").hidden = true; game.hidden = false; render(room); startPolling();
   });
 }

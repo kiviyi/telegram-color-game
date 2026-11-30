@@ -3,6 +3,27 @@
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100vh; padding: max(18px, env(safe-area-inset-top)) 14px; background: #171923; }
 main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1.7rem; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.back-button { background: transparent; color: #aeb7c5; padding: 8px 0; }
+.menu-heading { display: flex; justify-content: space-between; align-items: baseline; margin: 30px 0 12px; }
+.menu-heading h2 { margin: 0; font-size: 1.15rem; }
+.menu-heading > span { color: #aeb7c5; font-size: .88rem; }
+.game-list { display: grid; border-top: 1px solid #353a49; }
+.game-option { display: flex; align-items: center; gap: 14px; min-height: 82px; padding: 13px 8px; border: 0; border-bottom: 1px solid #353a49; border-radius: 0; background: transparent; color: inherit; text-align: left; }
+.game-option.available { width: 100%; cursor: pointer; }
+.game-option.available:hover { background: #20232e; }
+.game-option.unavailable { opacity: .62; }
+.game-icon { display: grid; flex: 0 0 46px; width: 46px; height: 46px; place-items: center; border-radius: 10px; font-weight: 800; font-size: 1.35rem; }
+.color-icon { background: #d8f06a; color: #202b2c; }
+.race-icon { background: #ff8069; color: #351e28; }
+.kart-icon { background: #71d7ca; color: #163633; }
+.shooter-icon { background: #f2c85b; color: #3f3214; }
+.monopoly-icon { background: #9dc6ee; color: #1d3349; }
+.game-copy { display: grid; flex: 1; gap: 4px; }
+.game-copy strong { font-size: 1rem; }
+.game-copy small { color: #aeb7c5; font-size: .86rem; }
+.game-action { color: #d8f06a; font-size: .9rem; font-weight: 650; }
+.coming-label { color: #aeb7c5; font-size: .82rem; }
 .status { min-height: 1.4em; color: #afb4c4; } .card { background: #222534; border-radius: 14px; padding: 18px; margin-top: 14px; }
 .mode-buttons { display: flex; gap: 8px; margin-bottom: 18px; } button { border: 0; border-radius: 8px; padding: 11px 14px; color: #fff; background: #3b4053; font: inherit; cursor: pointer; }
 button.active, form button { background: #4588d9; } button:disabled { opacity: .35; cursor: not-allowed; }
