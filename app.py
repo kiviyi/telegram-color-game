@@ -21,6 +21,7 @@ rooms_lock = threading.Lock()
 @dataclass
 class Player:
     token: str
+    field: list[str]
     position: int = 0
 
 
@@ -29,7 +30,6 @@ class Room:
     code: str
     tiles_count: int
     colors_count: int
-    fields: list[list[str]]
     players: list[Player] = field(default_factory=list)
     started: bool = False
     winner: str | None = None
@@ -49,12 +49,13 @@ def find_player(room: Room, token: str) -> Player | None:
 
 def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
     me_index = next((i for i, player in enumerate(room.players) if player.token == token), None)
-    # Each player receives only the field on which the opponent moves.
-    visible_field = room.fields[1 - me_index] if me_index is not None and len(room.fields) == 2 else None
     opponent = room.players[1 - me_index] if me_index is not None and len(room.players) == 2 else None
+    # Always send the other player's field, never the requesting player's own field.
+    visible_field = opponent.field if opponent else None
     return {
         "code": room.code,
         "tiles": visible_field,
+        "visibleFieldOwner": opponent.token if opponent else None,
         "tilesCount": room.tiles_count,
         "colorsCount": room.colors_count,
         "started": room.started,
@@ -70,11 +71,8 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
 
 
 def reset_round(room: Room) -> None:
-    room.fields = [
-        [random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]
-        for _ in range(2)
-    ]
     for player in room.players:
+        player.field = [random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]
         player.position = 0
     room.winner = None
     room.turn = random.randint(1, 2)
@@ -113,9 +111,8 @@ def create_room():
             code=code,
             tiles_count=tiles_count,
             colors_count=colors_count,
-            fields=[[random.choice(COLORS[:colors_count]) for _ in range(tiles_count)] for _ in range(2)],
         )
-        room.players.append(Player(token=token))
+        room.players.append(Player(token=token, field=[random.choice(COLORS[:colors_count]) for _ in range(tiles_count)]))
         rooms[code] = room
         return jsonify({"room": room_view(room, token), "playerToken": token}), 201
 
@@ -129,7 +126,7 @@ def join_room(code: str):
         if len(room.players) >= 2:
             return jsonify({"error": "Комната уже заполнена"}), 409
         token = secrets.token_urlsafe(16)
-        room.players.append(Player(token=token))
+        room.players.append(Player(token=token, field=[random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]))
         room.started = True
         room.turn = random.randint(1, 2)
         return jsonify({"room": room_view(room, token), "playerToken": token})
@@ -169,8 +166,7 @@ def move(code: str):
         # The current player sees and moves the opponent on the opponent's own field.
         opponent_index = 1 - player_index
         opponent = room.players[opponent_index]
-        field = room.fields[opponent_index]
-        candidates = [i for i, color in enumerate(field) if color == selected_color and i != opponent.position]
+        candidates = [i for i, color in enumerate(opponent.field) if color == selected_color and i != opponent.position]
         if not candidates:
             return jsonify({"error": "На поле нет другой плитки этого цвета"}), 400
         opponent.position = min(candidates, key=lambda i: (abs(i - opponent.position), -i))

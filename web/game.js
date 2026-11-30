@@ -56,15 +56,16 @@ function render(nextRoom) {
   const me = room.players.find((player) => player.token === playerToken);
   $("#game-code").textContent = `Комната: ${room.code}`;
   $("#players-info").textContent = `${room.players.length}/2 игрока`;
+  $("#board-title").textContent = room.started ? "Поле соперника" : "Поле появится после подключения соперника";
   if (!room.started) $("#turn-status").textContent = "Ожидаем второго игрока...";
   else if (room.winner) $("#turn-status").textContent = room.winner === playerToken ? "Вы победили!" : "Победил соперник.";
   else $("#turn-status").textContent = room.turn === (room.players.indexOf(me) + 1) ? "Ваш ход — выберите цвет." : "Ход соперника...";
-  board.innerHTML = room.tiles.map((color, index) => {
+  board.innerHTML = (room.tiles || []).map((color, index) => {
     const opponentHere = room.opponentPosition === index;
     const finish = index === room.tiles.length - 1;
     return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
   }).join("");
-  colors.innerHTML = [...new Set(room.tiles)].map((color) => `<button class="color-button color-${color}" data-color="${color}" ${!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : ""}>${color}</button>`).join("");
+  colors.innerHTML = [...new Set(room.tiles || [])].map((color) => `<button class="color-button color-${color}" data-color="${color}" ${!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : ""}>${color}</button>`).join("");
   colors.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => move(button.dataset.color)));
   if (room.winner && !restarting) showVictory(room.winner === playerToken);
 }
