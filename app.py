@@ -70,6 +70,7 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
         "tilesCount": room.tiles_count,
         "colorsCount": room.colors_count,
         "started": room.started,
+        "phase": "finished" if room.winner else ("playing" if room.started else ("waiting" if len(room.players) < 2 else "setup")),
         "winner": room.winner,
         "turn": room.turn,
         "yourToken": token,
@@ -89,14 +90,14 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
     }
 
 
-def reset_round(room: Room) -> None:
+def prepare_next_round(room: Room) -> None:
     for player in room.players:
-        player.field = [random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]
         player.position = 0
         player.ready = False
         player.setup_complete = False
     room.winner = None
-    room.turn = random.randint(1, 2)
+    room.started = False
+    room.turn = None
     room.last_move = {}
 
 
@@ -267,7 +268,9 @@ def ready(code: str):
         if room.winner:
             player.ready = True
             if len(room.players) == 2 and all(current.ready for current in room.players):
-                reset_round(room)
+                # Both players agreed to continue: return to board setup.
+                # The next round begins only after both submit their fields.
+                prepare_next_round(room)
             room.revision += 1
         return jsonify({"room": room_view(room, token)})
 

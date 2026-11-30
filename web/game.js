@@ -61,28 +61,35 @@ function startPolling() {
 }
 function render(nextRoom) {
   if (room?.code === nextRoom.code && Number.isInteger(room.revision) && Number.isInteger(nextRoom.revision) && nextRoom.revision < room.revision) return;
+  const previousPhase = room ? getPhase(room) : null;
+  const nextPhase = getPhase(nextRoom);
+  if (nextPhase === "setup" && previousPhase !== "setup") {
+    setupDraft = nextRoom.tiles ? [...nextRoom.tiles] : null;
+    selectedSetupColor = null;
+  }
   room = nextRoom;
-  if (!room.started && setupDraft === null && room.tiles) setupDraft = [...room.tiles];
+  if (nextPhase === "setup" && setupDraft === null && room.tiles) setupDraft = [...room.tiles];
   const me = room.players.find((player) => player.token === playerToken);
   $("#game-code").textContent = `Комната: ${room.code}`;
   $("#players-info").textContent = `${room.players.length}/2 игрока`;
   $("#board-title").textContent = room.winner
     ? "Ваше поле — по нему двигалась ваша фишка"
     : room.started ? "Поле соперника" : "Поле соперника для расстановки";
-  if (!room.started) $("#turn-status").textContent = room.players.length < 2 ? "Ожидаем второго игрока..." : (room.setupComplete ? `Расстановка сохранена. Готовы: ${room.setupPlayers}/2` : "Расставьте цвета для поля соперника.");
+  if (nextPhase === "waiting") $("#turn-status").textContent = "Ожидаем второго игрока...";
+  else if (nextPhase === "setup") $("#turn-status").textContent = room.setupComplete ? `Расстановка сохранена. Игроков завершили: ${room.setupPlayers}/2` : "Расставьте цвета для поля соперника.";
   else if (room.winner) $("#turn-status").textContent = room.winner === playerToken ? "Вы победили!" : "Победил соперник.";
   else $("#turn-status").textContent = room.turn === (room.players.indexOf(me) + 1) ? "Ваш ход — выберите цвет." : "Ход соперника...";
   $("#game").classList.toggle("your-turn", room.started && !room.winner && room.turn === (room.players.indexOf(me) + 1));
   if (room.lastMove && !room.winner) status.textContent = `Вы пошли: ${room.lastMove}`;
-  const displayedTiles = !room.started && setupDraft ? setupDraft : room.tiles;
+  const displayedTiles = nextPhase === "setup" && setupDraft ? setupDraft : room.tiles;
   const displayedPosition = room.winner ? me?.position : room.opponentPosition;
   board.innerHTML = (displayedTiles || []).map((color, index) => {
     const playerHere = displayedPosition === index;
     const finish = index === displayedTiles.length - 1;
-    return `<div class="tile color-${color} ${playerHere ? "opponent" : ""} ${!room.started && !room.winner ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${playerHere ? "●" : finish ? "🏁" : index + 1}</div>`;
+    return `<div class="tile color-${color} ${playerHere ? "opponent" : ""} ${nextPhase === "setup" ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${playerHere ? "●" : finish ? "🏁" : index + 1}</div>`;
   }).join("");
   const availableColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
-  const setupMode = !room.started && room.players.length === 2;
+  const setupMode = nextPhase === "setup" && room.players.length === 2 && !room.setupComplete;
   colors.innerHTML = availableColors.slice(0, room.colorsCount).map((color) => `<button class="color-button color-${color}" data-color="${color}" ${setupMode ? "" : (!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : "")}>${color}</button>`).join("");
   colors.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
     if (setupMode) {
@@ -96,9 +103,14 @@ function render(nextRoom) {
   $("#finish-setup").hidden = !setupMode || room.setupComplete;
   colors.hidden = Boolean(room.winner);
   $("#game-hint").hidden = Boolean(room.winner);
-  $("#game-hint").textContent = setupMode ? "Выберите цвет и нажмите на плитки, чтобы расставить поле, по которому будет ходить соперник." : "Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.";
+  $("#game-hint").textContent = nextPhase === "setup"
+    ? "Выберите цвет и нажмите на плитки, чтобы расставить поле, по которому будет ходить соперник. После обеих расстановок начнётся раунд."
+    : "Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.";
   if (room.winner) showVictory(room.winner === playerToken);
   else $("#victory").hidden = true;
+}
+function getPhase(currentRoom) {
+  return currentRoom.phase || (currentRoom.winner ? "finished" : currentRoom.started ? "playing" : currentRoom.players.length < 2 ? "waiting" : "setup");
 }
 function showVictory(isWinner) {
   $("#victory-message").textContent = isWinner ? "Победа!" : "Соперник победил.";
