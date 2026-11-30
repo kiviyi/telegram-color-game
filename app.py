@@ -76,6 +76,7 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
         "opponentPosition": opponent.position if opponent else None,
         "ready": find_player(room, token).ready if token and find_player(room, token) else False,
         "readyPlayers": sum(player.ready for player in room.players),
+        "readyTokens": [player.token for player in room.players if player.ready],
         "lastMove": room.last_move.get(token) if token else None,
         "setupComplete": current_player.setup_complete if current_player else False,
         "setupPlayers": sum(player.setup_complete for player in room.players),

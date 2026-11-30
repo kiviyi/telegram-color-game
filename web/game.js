@@ -10,6 +10,7 @@ let room = null;
 let playerToken = null;
 let pollTimer = null;
 let setupDraft = null;
+let readyRequestPending = false;
 
 $("#show-create").addEventListener("click", () => switchMode("create"));
 $("#show-join").addEventListener("click", () => switchMode("join"));
@@ -32,7 +33,7 @@ function switchMode(mode) {
 }
 $("#leave-game").addEventListener("click", leaveGame);
 $("#exit-after-victory").addEventListener("click", leaveGame);
-$("#continue-game").addEventListener("click", () => send(`/api/rooms/${room.code}/ready`, "POST", { playerToken }, (data) => render(data.room)));
+$("#continue-game").addEventListener("click", continueGame);
 $("#finish-setup").addEventListener("click", finishSetup);
 async function send(url, method, body, callback) {
   try {
@@ -94,9 +95,32 @@ function render(nextRoom) {
 }
 function showVictory(isWinner) {
   $("#victory-message").textContent = isWinner ? "Победа!" : "Соперник победил.";
-  $("#ready-status").textContent = room.readyPlayers === 2 ? "Оба готовы — начинаем раунд." : `Готовы продолжить: ${room.readyPlayers}/2`;
+  const readyTokens = room.readyTokens || [];
+  const iAmReady = readyTokens.includes(playerToken) || room.ready;
+  const opponentIsReady = readyTokens.some((token) => token !== playerToken);
+  $("#ready-status").textContent = room.readyPlayers === 2
+    ? "Оба готовы — начинаем раунд."
+    : iAmReady
+      ? "Вы готовы. Ждём подтверждения соперника."
+      : opponentIsReady
+        ? "Соперник готов — нажмите «Продолжить», чтобы начать раунд."
+        : `Готовы продолжить: ${room.readyPlayers}/2`;
   $("#victory").hidden = false;
-  $("#continue-game").disabled = room.ready;
+  $("#continue-game").textContent = iAmReady ? "Вы готовы — ждём соперника" : "Продолжить";
+  // Readiness belongs to the current player only. Do not let another player's
+  // confirmation disable this player's button; only lock it during our request.
+  $("#continue-game").disabled = readyRequestPending || iAmReady;
+}
+async function continueGame() {
+  if (!room || readyRequestPending) return;
+  readyRequestPending = true;
+  $("#continue-game").disabled = true;
+  try {
+    await send(`/api/rooms/${room.code}/ready`, "POST", { playerToken }, (data) => render(data.room));
+  } finally {
+    readyRequestPending = false;
+    if (room?.winner) showVictory(room.winner === playerToken);
+  }
 }
 async function move(color) { await send(`/api/rooms/${room.code}/move`, "POST", { playerToken, color }, (data) => render(data.room)); }
 let selectedSetupColor = null;
