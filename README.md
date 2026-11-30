@@ -41,11 +41,15 @@ const API_BASE = "https://YOUR-BACKEND.onrender.com";
 pip install -r requirements.txt
 ```
 
-Запустите сервер:
+В Windows запускайте backend так:
 
 ```powershell
 py app.py
 ```
+
+После запуска API будет доступен по адресу `http://127.0.0.1:5000`.
+
+Команду `gunicorn app:app` не нужно запускать в Windows: Gunicorn предназначен для Linux и используется на Render.
 
 Для локальной игры измените `API_BASE` в `web/game.js` на пустую строку:
 
