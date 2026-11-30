@@ -67,7 +67,8 @@ function render(nextRoom) {
     const finish = index === room.tiles.length - 1;
     return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
   }).join("");
-  colors.innerHTML = [...new Set(room.tiles || [])].map((color) => `<button class="color-button color-${color}" data-color="${color}" ${!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : ""}>${color}</button>`).join("");
+  const availableColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
+  colors.innerHTML = availableColors.slice(0, room.colorsCount).map((color) => `<button class="color-button color-${color}" data-color="${color}" ${!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : ""}>${color}</button>`).join("");
   colors.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => move(button.dataset.color)));
   if (room.winner && !restarting) showVictory(room.winner === playerToken);
 }

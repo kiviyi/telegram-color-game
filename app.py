@@ -163,15 +163,15 @@ def move(code: str):
         if room.turn != player_index + 1:
             return jsonify({"error": "Сейчас ход другого игрока"}), 409
 
-        # The current player sees and moves the opponent on the opponent's own field.
-        opponent_index = 1 - player_index
-        opponent = room.players[opponent_index]
-        candidates = [i for i, color in enumerate(opponent.field) if color == selected_color and i != opponent.position]
+        # The player sees the opponent's field, but their own move is calculated
+        # on their hidden field. The opponent will see this movement on the next poll.
+        player = room.players[player_index]
+        candidates = [i for i, color in enumerate(player.field) if color == selected_color and i != player.position]
         if not candidates:
             return jsonify({"error": "На поле нет другой плитки этого цвета"}), 400
-        opponent.position = min(candidates, key=lambda i: (abs(i - opponent.position), -i))
-        if opponent.position == room.tiles_count - 1:
-            room.winner = opponent.token
+        player.position = min(candidates, key=lambda i: (abs(i - player.position), -i))
+        if player.position == room.tiles_count - 1:
+            room.winner = player.token
             # The client displays the win animation, then asks for a fresh round.
         else:
             room.turn = 2 if room.turn == 1 else 1
