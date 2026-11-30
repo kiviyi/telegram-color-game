@@ -19,13 +19,13 @@
           <button id="show-join" type="button">Войти в комнату</button>
         </div>
         <form id="create-form">
-          <label>Свой код комнаты <input id="custom-room-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Оставьте пустым для случайного"></label>
+          <label>Свой код комнаты <input id="custom-room-code" maxlength="64" placeholder="Любой код (латиница, цифры, _ или -)"></label>
           <label>Количество плиток <input id="tiles-count" type="number" min="5" max="100" value="10"></label>
           <label>Количество цветов <input id="colors-count" type="number" min="2" max="8" value="4"></label>
           <button type="submit">Создать игру</button>
         </form>
         <form id="join-form" hidden>
-          <label>Код комнаты <input id="room-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required></label>
+          <label>Код комнаты <input id="room-code" maxlength="64" placeholder="Введите код комнаты" required></label>
           <button type="submit">Подключиться</button>
         </form>
         <div id="room-created" hidden>
@@ -39,8 +39,9 @@
         <p id="turn-status"></p>
         <h2 id="board-title">Поле соперника</h2>
         <div id="board" class="board" aria-label="Игровое поле"></div>
-        <div id="colors" class="colors"></div>
-          <p class="hint">Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.</p>
+          <div id="colors" class="colors"></div>
+          <button id="finish-setup" type="button" hidden>Закончить расстановку</button>
+          <p id="game-hint" class="hint">Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.</p>
           <div id="victory" class="victory" hidden>
             <strong id="victory-message"></strong>
             <p id="ready-status"></p>

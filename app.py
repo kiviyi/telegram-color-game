@@ -2,6 +2,7 @@ import os
 import random
 import secrets
 import threading
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +25,7 @@ class Player:
     field: list[str]
     position: int = 0
     ready: bool = False
+    setup_complete: bool = False
 
 
 @dataclass
@@ -54,9 +56,10 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
     opponent = room.players[1 - me_index] if me_index is not None and len(room.players) == 2 else None
     # Always send the other player's field, never the requesting player's own field.
     visible_field = opponent.field if opponent else None
+    current_player = find_player(room, token) if token else None
     return {
         "code": room.code,
-        "tiles": visible_field,
+        "tiles": visible_field if room.started else (current_player.field if current_player else None),
         "visibleFieldOwner": opponent.token if opponent else None,
         "tilesCount": room.tiles_count,
         "colorsCount": room.colors_count,
@@ -72,6 +75,8 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
         "ready": find_player(room, token).ready if token and find_player(room, token) else False,
         "readyPlayers": sum(player.ready for player in room.players),
         "lastMove": room.last_move.get(token) if token else None,
+        "setupComplete": current_player.setup_complete if current_player else False,
+        "setupPlayers": sum(player.setup_complete for player in room.players),
     }
 
 
@@ -80,6 +85,7 @@ def reset_round(room: Room) -> None:
         player.field = [random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]
         player.position = 0
         player.ready = False
+        player.setup_complete = False
     room.winner = None
     room.turn = random.randint(1, 2)
     room.last_move = {}
@@ -114,8 +120,8 @@ def create_room():
     with rooms_lock:
         requested_code = str(payload.get("roomCode", "")).strip()
         if requested_code:
-            if not requested_code.isdigit() or len(requested_code) != 6:
-                return jsonify({"error": "Код комнаты должен содержать 6 цифр"}), 400
+            if len(requested_code) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]+", requested_code):
+                return jsonify({"error": "Код должен содержать только латинские буквы, цифры, _ или -"}), 400
             if requested_code in rooms:
                 return jsonify({"error": "Комната с таким кодом уже существует"}), 409
             code = requested_code
@@ -142,8 +148,7 @@ def join_room(code: str):
             return jsonify({"error": "Комната уже заполнена"}), 409
         token = secrets.token_urlsafe(16)
         room.players.append(Player(token=token, field=[random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]))
-        room.started = True
-        room.turn = random.randint(1, 2)
+        room.started = False
         return jsonify({"room": room_view(room, token), "playerToken": token})
 
 
@@ -195,6 +200,30 @@ def move(code: str):
         return jsonify({"room": room_view(room, token)})
 
 
+@app.post("/api/rooms/<code>/setup")
+def setup(code: str):
+    payload = request.get_json(silent=True) or {}
+    token = payload.get("playerToken", "")
+    colors = payload.get("colors")
+    with rooms_lock:
+        room = rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        player = find_player(room, token)
+        if player is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        if room.started:
+            return jsonify({"error": "Игра уже началась"}), 409
+        if not isinstance(colors, list) or len(colors) != room.tiles_count or any(color not in COLORS[:room.colors_count] for color in colors):
+            return jsonify({"error": "Нужно выбрать цвет для каждой плитки"}), 400
+        player.field = colors
+        player.setup_complete = True
+        if len(room.players) == 2 and all(current.setup_complete for current in room.players):
+            room.started = True
+            room.turn = random.randint(1, 2)
+        return jsonify({"room": room_view(room, token)})
+
+
 @app.post("/api/rooms/<code>/ready")
 def ready(code: str):
     token = (request.get_json(silent=True) or {}).get("playerToken", "")
@@ -232,6 +261,7 @@ def leave(code: str):
             room.turn = None
             room.last_move = {}
             room.players[0].ready = False
+            room.players[0].setup_complete = False
         return jsonify({"ok": True})
 
 

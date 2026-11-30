@@ -21,7 +21,7 @@ $("#create-form").addEventListener("submit", async (event) => {
 $("#join-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const code = $("#room-code").value.trim();
-  await send(`/api/rooms/${code}/join`, "POST", {}, (data) => { saveSession(data); render(data.room); });
+  await send(`/api/rooms/${encodeURIComponent(code)}/join`, "POST", {}, (data) => { saveSession(data); render(data.room); });
 });
 
 function switchMode(mode) {
@@ -32,6 +32,7 @@ function switchMode(mode) {
 $("#leave-game").addEventListener("click", leaveGame);
 $("#exit-after-victory").addEventListener("click", leaveGame);
 $("#continue-game").addEventListener("click", () => send(`/api/rooms/${room.code}/ready`, "POST", { playerToken }, (data) => render(data.room)));
+$("#finish-setup").addEventListener("click", finishSetup);
 async function send(url, method, body, callback) {
   try {
     const response = await fetch(api(url), { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body) });
@@ -61,7 +62,7 @@ function render(nextRoom) {
   $("#game-code").textContent = `Комната: ${room.code}`;
   $("#players-info").textContent = `${room.players.length}/2 игрока`;
   $("#board-title").textContent = room.started ? "Поле соперника" : "Поле появится после подключения соперника";
-  if (!room.started) $("#turn-status").textContent = "Ожидаем второго игрока...";
+  if (!room.started) $("#turn-status").textContent = room.setupComplete ? `Расстановка сохранена. Готовы: ${room.setupPlayers}/2` : "Расставьте цвета для поля соперника.";
   else if (room.winner) $("#turn-status").textContent = room.winner === playerToken ? "Вы победили!" : "Победил соперник.";
   else $("#turn-status").textContent = room.turn === (room.players.indexOf(me) + 1) ? "Ваш ход — выберите цвет." : "Ход соперника...";
   $("#game").classList.toggle("your-turn", room.started && !room.winner && room.turn === (room.players.indexOf(me) + 1));
@@ -69,11 +70,22 @@ function render(nextRoom) {
   board.innerHTML = (room.tiles || []).map((color, index) => {
     const opponentHere = room.opponentPosition === index;
     const finish = index === room.tiles.length - 1;
-    return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
+    return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""} ${!room.started ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
   }).join("");
   const availableColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
-  colors.innerHTML = availableColors.slice(0, room.colorsCount).map((color) => `<button class="color-button color-${color}" data-color="${color}" ${!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : ""}>${color}</button>`).join("");
-  colors.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => move(button.dataset.color)));
+  const setupMode = !room.started;
+  colors.innerHTML = availableColors.slice(0, room.colorsCount).map((color) => `<button class="color-button color-${color}" data-color="${color}" ${setupMode ? "" : (!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : "")}>${color}</button>`).join("");
+  colors.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
+    if (setupMode) {
+      selectedSetupColor = button.dataset.color;
+      colors.querySelectorAll("button").forEach((item) => item.classList.toggle("selected", item === button));
+    } else {
+      move(button.dataset.color);
+    }
+  }));
+  board.querySelectorAll(".setup-tile").forEach((tile) => tile.addEventListener("click", () => chooseSetupColor(Number(tile.dataset.index))));
+  $("#finish-setup").hidden = room.started || room.setupComplete;
+  $("#game-hint").textContent = setupMode ? "Выберите цвет и нажмите на плитки, чтобы расставить поле для соперника." : "Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.";
   if (room.winner) showVictory(room.winner === playerToken);
 }
 function showVictory(isWinner) {
@@ -83,6 +95,15 @@ function showVictory(isWinner) {
   $("#continue-game").disabled = room.ready;
 }
 async function move(color) { await send(`/api/rooms/${room.code}/move`, "POST", { playerToken, color }, (data) => render(data.room)); }
+let selectedSetupColor = null;
+function chooseSetupColor(index) {
+  if (!selectedSetupColor || !room.tiles) return;
+  room.tiles[index] = selectedSetupColor;
+  render(room);
+}
+function finishSetup() {
+  send(`/api/rooms/${room.code}/setup`, "POST", { playerToken, colors: room.tiles }, (data) => render(data.room));
+}
 async function leaveGame() {
   if (room) await send(`/api/rooms/${room.code}/leave`, "POST", { playerToken }, () => {});
   clearInterval(pollTimer); room = null; playerToken = null;
