@@ -64,8 +64,8 @@ function render(nextRoom) {
   const me = room.players.find((player) => player.token === playerToken);
   $("#game-code").textContent = `Комната: ${room.code}`;
   $("#players-info").textContent = `${room.players.length}/2 игрока`;
-  $("#board-title").textContent = room.started ? "Поле соперника" : "Поле появится после подключения соперника";
-  if (!room.started) $("#turn-status").textContent = room.setupComplete ? `Расстановка сохранена. Готовы: ${room.setupPlayers}/2` : "Расставьте цвета для поля соперника.";
+  $("#board-title").textContent = room.started ? "Поле соперника" : "Поле соперника для расстановки";
+  if (!room.started) $("#turn-status").textContent = room.players.length < 2 ? "Ожидаем второго игрока..." : (room.setupComplete ? `Расстановка сохранена. Готовы: ${room.setupPlayers}/2` : "Расставьте цвета для поля соперника.");
   else if (room.winner) $("#turn-status").textContent = room.winner === playerToken ? "Вы победили!" : "Победил соперник.";
   else $("#turn-status").textContent = room.turn === (room.players.indexOf(me) + 1) ? "Ваш ход — выберите цвет." : "Ход соперника...";
   $("#game").classList.toggle("your-turn", room.started && !room.winner && room.turn === (room.players.indexOf(me) + 1));
@@ -77,7 +77,7 @@ function render(nextRoom) {
     return `<div class="tile color-${color} ${opponentHere ? "opponent" : ""} ${!room.started ? "setup-tile" : ""}" data-index="${index}" title="Плитка ${index + 1}">${opponentHere ? "●" : finish ? "🏁" : index + 1}</div>`;
   }).join("");
   const availableColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
-  const setupMode = !room.started;
+  const setupMode = !room.started && room.players.length === 2;
   colors.innerHTML = availableColors.slice(0, room.colorsCount).map((color) => `<button class="color-button color-${color}" data-color="${color}" ${setupMode ? "" : (!room.started || room.winner || room.turn !== (room.players.indexOf(me) + 1) ? "disabled" : "")}>${color}</button>`).join("");
   colors.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => {
     if (setupMode) {
@@ -87,9 +87,9 @@ function render(nextRoom) {
       move(button.dataset.color);
     }
   }));
-  board.querySelectorAll(".setup-tile").forEach((tile) => tile.addEventListener("click", () => chooseSetupColor(Number(tile.dataset.index))));
-  $("#finish-setup").hidden = room.started || room.setupComplete;
-  $("#game-hint").textContent = setupMode ? "Выберите цвет и нажмите на плитки, чтобы расставить поле для соперника." : "Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.";
+  if (setupMode) board.querySelectorAll(".setup-tile").forEach((tile) => tile.addEventListener("click", () => chooseSetupColor(Number(tile.dataset.index))));
+  $("#finish-setup").hidden = !setupMode || room.setupComplete;
+  $("#game-hint").textContent = setupMode ? "Выберите цвет и нажмите на плитки, чтобы расставить поле, по которому будет ходить соперник." : "Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.";
   if (room.winner) showVictory(room.winner === playerToken);
 }
 function showVictory(isWinner) {

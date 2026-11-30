@@ -59,7 +59,9 @@ def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
     current_player = find_player(room, token) if token else None
     return {
         "code": room.code,
-        "tiles": visible_field if room.started else (current_player.field if current_player else None),
+        # During setup the player edits the opponent's field. Once the game
+        # starts this is also the field the player sees while taking a turn.
+        "tiles": visible_field,
         "visibleFieldOwner": opponent.token if opponent else None,
         "tilesCount": room.tiles_count,
         "colorsCount": room.colors_count,
@@ -214,9 +216,12 @@ def setup(code: str):
             return jsonify({"error": "Игрок не найден"}), 403
         if room.started:
             return jsonify({"error": "Игра уже началась"}), 409
+        opponent = next((current for current in room.players if current.token != token), None)
+        if opponent is None:
+            return jsonify({"error": "Ожидаем второго игрока"}), 409
         if not isinstance(colors, list) or len(colors) != room.tiles_count or any(color not in COLORS[:room.colors_count] for color in colors):
             return jsonify({"error": "Нужно выбрать цвет для каждой плитки"}), 400
-        player.field = colors
+        opponent.field = colors
         player.setup_complete = True
         if len(room.players) == 2 and all(current.setup_complete for current in room.players):
             room.started = True
