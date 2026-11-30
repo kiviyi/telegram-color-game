@@ -19,7 +19,7 @@
           <button id="show-join" type="button">Войти в комнату</button>
         </div>
         <form id="create-form">
-          <label>Количество плиток <input id="tiles-count" type="number" min="5" max="100" value="30"></label>
+          <label>Количество плиток <input id="tiles-count" type="number" min="5" max="100" value="10"></label>
           <label>Количество цветов <input id="colors-count" type="number" min="2" max="8" value="4"></label>
           <button type="submit">Создать игру</button>
         </form>
@@ -33,12 +33,13 @@
         </div>
       </section>
 
-      <section id="game" class="card" hidden>
+        <section id="game" class="card" hidden>
         <div class="game-head"><span id="game-code"></span><span id="players-info"></span></div>
         <p id="turn-status"></p>
         <div id="board" class="board" aria-label="Игровое поле"></div>
         <div id="colors" class="colors"></div>
-        <p class="hint">Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.</p>
+          <p class="hint">Выберите цвет. Фишка переместится на ближайшую плитку этого цвета. При равном расстоянии движение идёт вперёд.</p>
+          <div id="victory" class="victory" hidden>Победа! Новый раунд начинается...</div>
       </section>
     </main>
   </body>

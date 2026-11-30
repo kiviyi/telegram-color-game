@@ -10,3 +10,6 @@ form { display: grid; gap: 14px; } label { display: grid; gap: 6px; color: #c4c8
 .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 5px; margin: 18px 0; } .tile { display: grid; place-items: center; min-height: 42px; border-radius: 7px; font-size: .75rem; color: #15202b; font-weight: 700; }
 .tile.opponent { outline: 4px solid #fff; box-shadow: 0 0 0 6px #ef4444; } .colors { display: flex; flex-wrap: wrap; gap: 8px; } .color-button { min-width: 76px; text-transform: capitalize; color: #15202b; font-weight: 700; }
 .hint { color: #afb4c4; font-size: .88rem; } .color-red { background: #ef6461; } .color-blue { background: #5aa9e6; } .color-green { background: #69c779; } .color-yellow { background: #f4d35e; } .color-purple { background: #b084cc; } .color-orange { background: #f4a261; } .color-pink { background: #ef8fbd; } .color-cyan { background: #58d6d0; }
+.victory { padding: 18px; border-radius: 12px; background: #f4d35e; color: #171923; font-size: 1.35rem; font-weight: 800; text-align: center; }
+.victory-animation { animation: victory-pop .8s ease-in-out infinite alternate; }
+@keyframes victory-pop { from { transform: scale(1); box-shadow: 0 0 0 #f4d35e; } to { transform: scale(1.06); box-shadow: 0 0 28px #f4d35e; } }

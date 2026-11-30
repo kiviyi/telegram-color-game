@@ -1,9 +1,9 @@
+import os
 import random
 import secrets
 import threading
 from dataclasses import dataclass, field
 from typing import Any
-import os
 
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
@@ -29,10 +29,11 @@ class Room:
     code: str
     tiles_count: int
     colors_count: int
-    tiles: list[str]
+    fields: list[list[str]]
     players: list[Player] = field(default_factory=list)
     started: bool = False
     winner: str | None = None
+    turn: int | None = None
 
 
 def make_code() -> str:
@@ -42,23 +43,41 @@ def make_code() -> str:
             return code
 
 
-def room_view(room: Room) -> dict[str, Any]:
+def find_player(room: Room, token: str) -> Player | None:
+    return next((player for player in room.players if player.token == token), None)
+
+
+def room_view(room: Room, token: str | None = None) -> dict[str, Any]:
+    me_index = next((i for i, player in enumerate(room.players) if player.token == token), None)
+    # Each player receives only the field on which the opponent moves.
+    visible_field = room.fields[1 - me_index] if me_index is not None and len(room.fields) == 2 else None
+    opponent = room.players[1 - me_index] if me_index is not None and len(room.players) == 2 else None
     return {
         "code": room.code,
-        "tiles": room.tiles,
+        "tiles": visible_field,
         "tilesCount": room.tiles_count,
         "colorsCount": room.colors_count,
         "started": room.started,
         "winner": room.winner,
+        "turn": room.turn,
+        "yourToken": token,
         "players": [
             {"token": player.token, "position": player.position, "number": index + 1}
             for index, player in enumerate(room.players)
         ],
+        "opponentPosition": opponent.position if opponent else None,
     }
 
 
-def find_player(room: Room, token: str) -> Player | None:
-    return next((player for player in room.players if player.token == token), None)
+def reset_round(room: Room) -> None:
+    room.fields = [
+        [random.choice(COLORS[:room.colors_count]) for _ in range(room.tiles_count)]
+        for _ in range(2)
+    ]
+    for player in room.players:
+        player.position = 0
+    room.winner = None
+    room.turn = random.randint(1, 2)
 
 
 @app.get("/")
@@ -80,22 +99,25 @@ def health():
 def create_room():
     payload = request.get_json(silent=True) or {}
     try:
-        tiles_count = int(payload.get("tilesCount", 30))
+        tiles_count = int(payload.get("tilesCount", 10))
         colors_count = int(payload.get("colorsCount", 4))
     except (TypeError, ValueError):
-        return jsonify({"error": "Invalid room settings"}), 400
-
+        return jsonify({"error": "Некорректные настройки комнаты"}), 400
     if not 5 <= tiles_count <= 100 or not 2 <= colors_count <= min(len(COLORS), tiles_count):
-        return jsonify({"error": "Tiles: 5-100; colors: 2-8"}), 400
+        return jsonify({"error": "Плитки: 5-100; цвета: 2-8"}), 400
 
     with rooms_lock:
         code = make_code()
-        tiles = [random.choice(COLORS[:colors_count]) for _ in range(tiles_count)]
-        room = Room(code, tiles_count, colors_count, tiles)
+        token = secrets.token_urlsafe(16)
+        room = Room(
+            code=code,
+            tiles_count=tiles_count,
+            colors_count=colors_count,
+            fields=[[random.choice(COLORS[:colors_count]) for _ in range(tiles_count)] for _ in range(2)],
+        )
+        room.players.append(Player(token=token))
         rooms[code] = room
-        player = Player(token=secrets.token_urlsafe(16))
-        room.players.append(player)
-        return jsonify({"room": room_view(room), "playerToken": player.token}), 201
+        return jsonify({"room": room_view(room, token), "playerToken": token}), 201
 
 
 @app.post("/api/rooms/<code>/join")
@@ -103,22 +125,26 @@ def join_room(code: str):
     with rooms_lock:
         room = rooms.get(code)
         if room is None:
-            return jsonify({"error": "Room not found"}), 404
+            return jsonify({"error": "Комната не найдена"}), 404
         if len(room.players) >= 2:
-            return jsonify({"error": "Room is full"}), 409
-        player = Player(token=secrets.token_urlsafe(16))
-        room.players.append(player)
+            return jsonify({"error": "Комната уже заполнена"}), 409
+        token = secrets.token_urlsafe(16)
+        room.players.append(Player(token=token))
         room.started = True
-        return jsonify({"room": room_view(room), "playerToken": player.token})
+        room.turn = random.randint(1, 2)
+        return jsonify({"room": room_view(room, token), "playerToken": token})
 
 
 @app.get("/api/rooms/<code>")
 def get_room(code: str):
+    token = request.args.get("playerToken", "")
     with rooms_lock:
         room = rooms.get(code)
         if room is None:
-            return jsonify({"error": "Room not found"}), 404
-        return jsonify({"room": room_view(room)})
+            return jsonify({"error": "Комната не найдена"}), 404
+        if find_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        return jsonify({"room": room_view(room, token)})
 
 
 @app.post("/api/rooms/<code>/move")
@@ -129,25 +155,45 @@ def move(code: str):
     with rooms_lock:
         room = rooms.get(code)
         if room is None:
-            return jsonify({"error": "Room not found"}), 404
-        player = find_player(room, token)
-        if player is None:
-            return jsonify({"error": "Player not found"}), 403
-        if not room.started or room.winner:
-            return jsonify({"room": room_view(room)})
+            return jsonify({"error": "Комната не найдена"}), 404
+        player_index = next((i for i, player in enumerate(room.players) if player.token == token), None)
+        if player_index is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        if not room.started:
+            return jsonify({"error": "Ожидаем второго игрока"}), 409
+        if room.winner:
+            return jsonify({"room": room_view(room, token)})
+        if room.turn != player_index + 1:
+            return jsonify({"error": "Сейчас ход другого игрока"}), 409
 
-        candidates = [
-            index for index, tile_color in enumerate(room.tiles)
-            if tile_color == selected_color and index != player.position
-        ]
+        # The current player sees and moves the opponent on the opponent's own field.
+        opponent_index = 1 - player_index
+        opponent = room.players[opponent_index]
+        field = room.fields[opponent_index]
+        candidates = [i for i, color in enumerate(field) if color == selected_color and i != opponent.position]
         if not candidates:
-            return jsonify({"error": "Choose a color on the board"}), 400
+            return jsonify({"error": "На поле нет другой плитки этого цвета"}), 400
+        opponent.position = min(candidates, key=lambda i: (abs(i - opponent.position), -i))
+        if opponent.position == room.tiles_count - 1:
+            room.winner = opponent.token
+            # The client displays the win animation, then asks for a fresh round.
+        else:
+            room.turn = 2 if room.turn == 1 else 1
+        return jsonify({"room": room_view(room, token)})
 
-        target = min(candidates, key=lambda index: (abs(index - player.position), -index))
-        player.position = target
-        if player.position == room.tiles_count - 1:
-            room.winner = token
-        return jsonify({"room": room_view(room)})
+
+@app.post("/api/rooms/<code>/restart")
+def restart(code: str):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        room = rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        if find_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        if room.winner:
+            reset_round(room)
+        return jsonify({"room": room_view(room, token)})
 
 
 if __name__ == "__main__":
