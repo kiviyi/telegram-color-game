@@ -1,6 +1,6 @@
-# Telegram Mini Games
+# Цветная дорожка — Telegram HTML5 Game
 
-Starter project for Telegram HTML5 Games created through @BotFather, with a Python bot and HTML5/JavaScript frontend.
+Мультиплеерная игра для двух человек. Игроки создают комнату и подключаются по шестизначному коду. На каждом ходу выбирается цвет, а фишка перемещается на ближайшую плитку этого цвета; при равном расстоянии выбирается плитка впереди.
 
 ## Requirements
 
@@ -19,21 +19,54 @@ Copy-Item .env.example .env
 
 In @BotFather, create the game with `/newgame`, set its HTML5 URL in the game settings, and note the short name. Set `BOT_TOKEN`, `GAME_SHORT_NAME`, and the same HTML5 URL in `GAME_URL`. The `t.me/...?...` link is a Telegram launch link, not the HTML5 URL. Never commit `.env` or expose the bot token in frontend files.
 
-## Run locally
+## Архитектура
 
-In one terminal, start the web app:
+- Netlify: статические файлы из папки `web/`.
+- Render: Python API из `app.py`, который хранит комнаты в памяти.
+- Telegram Bot: запускает зарегистрированную HTML5 Game.
+
+После публикации backend откройте `web/game.js` и замените:
+
+```js
+const API_BASE = "https://YOUR-BACKEND.onrender.com";
+```
+
+на реальный адрес сервиса Render. После этого повторно загрузите папку `web/` в Netlify.
+
+## Локальный запуск
+
+Установите зависимости:
+
+```powershell
+pip install -r requirements.txt
+```
+
+Запустите сервер:
 
 ```powershell
 py app.py
 ```
 
-In another terminal, start the bot:
+Для локальной игры измените `API_BASE` в `web/game.js` на пустую строку:
 
-```powershell
-py bot.py
+```js
+const API_BASE = "";
 ```
 
-The web app is available at `http://127.0.0.1:5000`; `/api/health` is its health check. Telegram requires the game's configured URL in BotFather to be publicly accessible over HTTPS. `GAME_URL` must match that URL exactly.
+И откройте `http://127.0.0.1:5000`.
+
+## Публикация backend на Render
+
+1. Загрузите проект в GitHub.
+2. В Render выберите `New → Web Service` и подключите репозиторий.
+3. Render автоматически использует `render.yaml`, либо задайте вручную:
+   - Build Command: `pip install -r requirements.txt`
+   - Start Command: `gunicorn app:app`
+4. Скопируйте адрес Render в `web/game.js` как `API_BASE`.
+5. Загрузите обновлённую папку `web/` в Netlify.
+6. В BotFather укажите Netlify-адрес игры, а в `.env` оставьте такой же адрес в `GAME_URL`.
+
+Для production следует заменить хранение комнат в памяти на Redis или базу данных: при перезапуске Render текущие комнаты исчезнут.
 
 ## Project structure
 
