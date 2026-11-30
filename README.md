@@ -21,17 +21,16 @@ In @BotFather, create the game with `/newgame`, set its HTML5 URL in the game se
 
 ## Архитектура
 
-- Netlify: статические файлы из папки `web/`.
-- Render: Python API из `app.py`, который хранит комнаты в памяти.
+- Render: одновременно отдаёт HTML5 игру из папки `web/` и API из `app.py`.
 - Telegram Bot: запускает зарегистрированную HTML5 Game.
 
-После публикации backend откройте `web/game.js` и замените:
+Игра и API находятся на одном адресе, поэтому в `web/game.js` оставлено:
 
 ```js
-const API_BASE = "https://YOUR-BACKEND.onrender.com";
+const API_BASE = "";
 ```
 
-на реальный адрес сервиса Render. После этого повторно загрузите папку `web/` в Netlify.
+Отдельная публикация папки `web/` на Netlify для этой версии не требуется.
 
 ## Локальный запуск
 
@@ -51,12 +50,6 @@ py app.py
 
 Команду `gunicorn app:app` не нужно запускать в Windows: Gunicorn предназначен для Linux и используется на Render.
 
-Для локальной игры измените `API_BASE` в `web/game.js` на пустую строку:
-
-```js
-const API_BASE = "";
-```
-
 И откройте `http://127.0.0.1:5000`.
 
 ## Публикация backend на Render
@@ -65,10 +58,9 @@ const API_BASE = "";
 2. В Render выберите `New → Web Service` и подключите репозиторий.
 3. Render автоматически использует `render.yaml`, либо задайте вручную:
    - Build Command: `pip install -r requirements.txt`
-   - Start Command: `gunicorn app:app`
-4. Скопируйте адрес Render в `web/game.js` как `API_BASE`.
-5. Загрузите обновлённую папку `web/` в Netlify.
-6. В BotFather укажите Netlify-адрес игры, а в `.env` оставьте такой же адрес в `GAME_URL`.
+   - Start Command: `gunicorn --bind 0.0.0.0:$PORT app:app`
+4. Проверьте игру по адресу Render и API по адресу `/api/health`.
+5. В BotFather укажите адрес Render как URL HTML5 игры, а в `.env` оставьте такой же адрес в `GAME_URL`.
 
 Для production следует заменить хранение комнат в памяти на Redis или базу данных: при перезапуске Render текущие комнаты исчезнут.
 
@@ -76,5 +68,5 @@ const API_BASE = "";
 
 - `app.py` serves the game frontend.
 - `bot.py` runs the Telegram bot and sends the registered game with `sendGame`.
-- `web/` contains the game HTML, CSS, and JavaScript.
+- `web/` contains the game HTML, CSS, and JavaScript served by Render.
 - `.env.example` documents local secrets and settings; copy it to `.env`.
