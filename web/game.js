@@ -40,7 +40,9 @@ async function send(url, method, body, callback) {
 }
 function saveSession(data) {
   room = data.room; playerToken = data.playerToken;
-  localStorage.setItem("color-track-session", JSON.stringify({ code: room.code, playerToken }));
+  // sessionStorage is isolated per browser tab. localStorage made every tab
+  // become the same player after one tab created a room.
+  sessionStorage.setItem("color-track-session", JSON.stringify({ code: room.code, playerToken }));
   lobby.hidden = true; game.hidden = false; startPolling();
 }
 function startPolling() {
@@ -78,7 +80,7 @@ function showVictory(isWinner) {
 }
 async function move(color) { await send(`/api/rooms/${room.code}/move`, "POST", { playerToken, color }, (data) => render(data.room)); }
 
-const saved = JSON.parse(localStorage.getItem("color-track-session") || "null");
+const saved = JSON.parse(sessionStorage.getItem("color-track-session") || "null");
 if (saved) {
   playerToken = saved.playerToken;
   fetch(api(`/api/rooms/${saved.code}?playerToken=${encodeURIComponent(playerToken)}`)).then(async (response) => {
