@@ -63,6 +63,12 @@ class RaceRoom:
     code: str
     max_players: int
     laps: int
+    time_of_day: str = "day"
+    weather: str = "dry"
+    changing_conditions: bool = False
+    condition_lap: int = 0
+    start_time_of_day: str = "day"
+    start_weather: str = "dry"
     players: list[RacePlayer] = field(default_factory=list)
     started: bool = False
     revision: int = 0
@@ -89,6 +95,12 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
         "code": room.code,
         "maxPlayers": room.max_players,
         "laps": room.laps,
+        "timeOfDay": room.time_of_day,
+        "weather": room.weather,
+        "startTimeOfDay": room.start_time_of_day,
+        "startWeather": room.start_weather,
+        "changingConditions": room.changing_conditions,
+        "conditionLap": room.condition_lap,
         "started": room.started,
         "finished": bool(room.players) and all(player.finished for player in room.players),
         "round": room.round_number,
@@ -216,8 +228,13 @@ def create_race():
         laps = int(payload.get("laps", 3))
     except (TypeError, ValueError):
         return jsonify({"error": "Некорректные настройки гонки"}), 400
+    time_of_day = payload.get("timeOfDay", "day")
+    weather = payload.get("weather", "dry")
+    changing_conditions = bool(payload.get("changingConditions", False))
     if not 1 <= max_players <= 8 or not 1 <= laps <= 5:
         return jsonify({"error": "Участников: 1–8, кругов: 1–5"}), 400
+    if time_of_day not in ("day", "night") or weather not in ("dry", "rain"):
+        return jsonify({"error": "Некорректные условия гонки"}), 400
     requested_code = str(payload.get("roomCode", "")).strip()
     with rooms_lock:
         if requested_code:
@@ -229,7 +246,7 @@ def create_race():
         else:
             code = make_code()
         token = secrets.token_urlsafe(16)
-        room = RaceRoom(code=code, max_players=max_players, laps=laps)
+        room = RaceRoom(code=code, max_players=max_players, laps=laps, time_of_day=time_of_day, weather=weather, changing_conditions=changing_conditions, start_time_of_day=time_of_day, start_weather=weather)
         room.players.append(RacePlayer(token=token))
         room.started = max_players == 1
         races[code] = room
@@ -303,6 +320,15 @@ def update_race_state(code: str):
                 best_lap = None
             player.best_lap = best_lap if best_lap is not None and math.isfinite(best_lap) and best_lap >= 0 else None
             player.speed = 0.0
+        elif room.changing_conditions and payload.get("crossedLap"):
+            try:
+                completed_laps = max(0, int(payload.get("completedLaps", 0)))
+            except (TypeError, ValueError):
+                completed_laps = 0
+            if completed_laps > room.condition_lap:
+                room.condition_lap = completed_laps
+                room.time_of_day = room.start_time_of_day if completed_laps % 2 == 0 else ("night" if room.start_time_of_day == "day" else "day")
+                room.weather = room.start_weather if completed_laps % 2 == 0 else ("rain" if room.start_weather == "dry" else "dry")
         room.revision += 1
         return jsonify({"room": race_room_view(room, token)})
 
@@ -334,6 +360,9 @@ def ready_race(code: str):
                 current.elapsed = None
                 current.best_lap = None
                 current.ready = False
+            room.time_of_day = room.start_time_of_day
+            room.weather = room.start_weather
+            room.condition_lap = 0
         room.revision += 1
         return jsonify({"room": race_room_view(room, token)})
 

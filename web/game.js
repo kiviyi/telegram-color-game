@@ -18,6 +18,7 @@ let raceToken = null;
 let racePollTimer = null;
 let racePollInFlight = false;
 let raceModulePromise = null;
+let raceConditionLap = 0;
 
 $('.game-option.available[data-game="color-track"]').addEventListener("click", () => openGame());
 $('.game-option.available[data-game="racing"]').addEventListener("click", openRacing);
@@ -98,6 +99,9 @@ $("#race-create-form").addEventListener("submit", async (event) => {
     roomCode: $("#race-custom-code").value.trim(),
     maxPlayers: Number($("#race-player-count").value),
     laps: Number($("#race-lap-count").value),
+    timeOfDay: $("#race-time-of-day").value,
+    weather: $("#race-weather").value,
+    changingConditions: $("#race-changing-conditions").checked,
   }, enterRaceRoom);
 });
 $("#race-join-form").addEventListener("submit", async (event) => {
@@ -146,6 +150,7 @@ async function enterRaceRoom(data) {
   }
   raceRoom = data.room;
   raceToken = data.playerToken;
+  raceConditionLap = raceRoom.conditionLap || 0;
   sessionStorage.setItem("race-session", JSON.stringify({ code: raceRoom.code, playerToken: raceToken }));
   raceLobby.hidden = true;
   $("#racing").hidden = false;
@@ -166,6 +171,10 @@ function startRacePolling() {
         return;
       }
       raceRoom = (await response.json()).room;
+      if (raceRoom.conditionLap > raceConditionLap) {
+        raceConditionLap = raceRoom.conditionLap;
+        window.dispatchEvent(new CustomEvent("race:conditions-changed", { detail: raceRoom }));
+      }
       window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
     } catch { /* transient network errors are retried on the next poll */ }
     finally { racePollInFlight = false; }
@@ -188,6 +197,7 @@ async function leaveRaceRoom() {
 function clearRaceSession() {
   raceRoom = null;
   raceToken = null;
+  raceConditionLap = 0;
   sessionStorage.removeItem("race-session");
 }
 async function send(url, method, body, callback) {

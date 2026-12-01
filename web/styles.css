@@ -53,6 +53,8 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .race-leaderboard th:first-child, .race-leaderboard td:first-child, .race-leaderboard th:nth-child(2), .race-leaderboard td:nth-child(2) { text-align: left; }
 .race-leaderboard th { color: #99aaa0; font-size: .68rem; text-transform: uppercase; }
 @media (max-width: 620px) {
+  #race-create-form { grid-template-columns: 1fr; }
+  #race-create-form > button { grid-column: auto; }
   .race-viewport { height: min(57vh, 480px); min-height: 300px; }
   .race-controls { display: grid; }
   .key-hint { font-size: .65rem; }
@@ -61,6 +63,11 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .mode-buttons { display: flex; gap: 8px; margin-bottom: 18px; } button { border: 0; border-radius: 8px; padding: 11px 14px; color: #fff; background: #3b4053; font: inherit; cursor: pointer; }
 button.active, form button { background: #4588d9; } button:disabled { opacity: .35; cursor: not-allowed; }
 form { display: grid; gap: 14px; } label { display: grid; gap: 6px; color: #c4c8d4; } input { width: 100%; border: 1px solid #51576e; border-radius: 8px; background: #171923; color: #fff; padding: 10px; font: inherit; }
+#race-create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#race-create-form > button { grid-column: 1 / -1; }
+#race-create-form select { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid #51576e; border-radius: 8px; background: #171923; color: #fff; font: inherit; }
+#race-create-form .race-checkbox { display: flex; align-items: center; gap: 9px; min-height: 42px; }
+#race-create-form .race-checkbox input { width: 18px; height: 18px; margin: 0; accent-color: #4588d9; }
 .room-code { display: block; font-size: 2.5rem; letter-spacing: .2em; text-align: center; color: #7ec8ff; } .game-head { display: flex; justify-content: space-between; color: #bfc3d1; }
 .game-head { align-items: center; gap: 10px; flex-wrap: wrap; } .leave-button { margin-left: auto; background: #9b3f52; padding: 7px 10px; font-size: .9rem; }
 .your-turn { outline: 3px solid #69c779; box-shadow: 0 0 20px rgba(105, 199, 121, .35); }

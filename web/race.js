@@ -23,10 +23,19 @@ renderer.toneMappingExposure = 1.2;
 
 const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 180);
 camera.up.set(0, 1, 0);
-scene.add(new THREE.HemisphereLight(0xe5f5dc, 0x26382c, 2.2));
+const ambient = new THREE.HemisphereLight(0xe5f5dc, 0x26382c, 2.2);
+scene.add(ambient);
 const sun = new THREE.DirectionalLight(0xffedcd, 3.1);
 sun.position.set(-12, -10, 28);
 scene.add(sun);
+const rain = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0x9cc9e8, transparent: true, opacity: 0.55, size: 0.12 }));
+const rainPositions = new Float32Array(420 * 3);
+for (let i = 0; i < 420; i++) { rainPositions[i * 3] = (Math.random() - 0.5) * 130; rainPositions[i * 3 + 1] = (Math.random() - 0.5) * 110; rainPositions[i * 3 + 2] = Math.random() * 35; }
+rain.geometry.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+rain.visible = false;
+scene.add(rain);
+let night = false;
+let wet = false;
 
 let track = null;
 let playerCar = null;
@@ -73,6 +82,7 @@ bestLabel.textContent = storedBest ? formatTime(storedBest) : "--:--.--";
 
 function makeCar(config) {
   const group = new THREE.Group();
+  group.userData.headlamps = [];
   const prefix = config.prefix;
   const findPart = (partName) => {
     const expected = `${prefix} ${partName}`;
@@ -115,7 +125,14 @@ function makeCar(config) {
        for (const material of (Array.isArray(tinted) ? tinted : [tinted])) if (material.color) material.color.setHex(config.color);
        part.material = tinted;
      }
-    group.add(part);
+      group.add(part);
+      if (sourceName.includes("headlamp")) {
+        const lamp = new THREE.SpotLight(0xffe7a6, 0, 22, Math.PI / 7, 0.55, 1.4);
+        lamp.position.set(-pivot.x, -pivot.y + 0.35, -pivot.z - 1.1);
+        lamp.target.position.set(-pivot.x, -pivot.y + 0.15, -pivot.z - 8);
+        group.add(lamp.target, lamp);
+        group.userData.headlamps.push(lamp);
+      }
   }
   const wheels = [];
   const steerPivots = [];
@@ -163,6 +180,13 @@ new GLTFLoader().load("/assets/race-track.glb?v=car-models-5", (gltf) => {
   track.rotation.x = Math.PI / 2;
   scene.add(track);
   track.updateMatrixWorld(true);
+  track.traverse((object) => {
+    if (!object.isMesh) return;
+    const name = `${object.name} ${object.geometry?.name || ""}`.toLowerCase();
+    if (name.includes("wide sculpted asphalt circuit")) object.position.y -= 0.08;
+    if (name.includes("inner painted edge") || name.includes("outer painted edge")) object.position.y += 0.04;
+    object.renderOrder = name.includes("painted edge") ? 2 : 1;
+  });
   if (pendingRaceSession) setRaceSession(pendingRaceSession);
   track.traverse((object) => {
     if (object.name.toLowerCase().includes("racer")) object.visible = false;
@@ -235,10 +259,12 @@ function setRaceSession({ room, token }) {
     cars.forEach((car) => scene.add(car));
     playerCar = cars[room.players.findIndex((player) => player.token === token)];
     localPlayer = current;
+    if (room.round === 1 || rosterChanged) applyConditions(room.timeOfDay === "night", room.weather === "rain");
     resetRace(room.started);
   }
   localPlayer = current;
   if (!rosterChanged && room.started && (!previousRoom?.started || room.round !== previousRoom.round)) resetRace(true);
+  if (!rosterChanged && previousRoom?.round !== room.round && room.changingConditions) applyConditions(room.timeOfDay === "night", room.weather === "rain");
   if (!room.started) running = false;
   raceLaps = room.laps;
   active = true;
@@ -250,7 +276,8 @@ function updateRaceRoom(room, token) {
   if (!me) return;
   const finishedCount = room.players.filter((player) => player.finished).length;
   roomInfo.hidden = false;
-  roomInfo.textContent = `Комната ${room.code} · ${room.players.length}/${room.maxPlayers} · кругов ${room.laps}`;
+  roomInfo.textContent = `Комната ${room.code} · ${room.players.length}/${room.maxPlayers} · кругов ${room.laps} · ${room.timeOfDay === "night" ? "ночь" : "день"} · ${room.weather === "rain" ? "дождь" : "сухо"}${room.changingConditions ? " · условия меняются по кругам" : ""}`;
+  applyConditions(room.timeOfDay === "night", room.weather === "rain");
   renderLeaderboard(room);
   document.querySelector("#race-lap").textContent = `${Math.min(lap, raceLaps)} / ${raceLaps}`;
   const otherPlayers = room.players.filter((player) => player.token !== token);
@@ -303,6 +330,11 @@ function leaveRace() {
 window.addEventListener("race:leave", leaveRace);
 window.addEventListener("race:join", (event) => setRaceSession(event.detail));
 window.addEventListener("race:room-update", (event) => setRaceSession(event.detail));
+window.addEventListener("race:conditions-changed", (event) => {
+  const room = event.detail;
+  raceRoom = { ...raceRoom, ...room };
+  applyConditions(room.timeOfDay === "night", room.weather === "rain");
+});
 
 function setControl(name, value) { controls[name] = value; }
 function clearControls() { Object.keys(controls).forEach((key) => { controls[key] = false; }); }
@@ -367,6 +399,18 @@ function renderLeaderboard(room) {
   }
   leaderboard.hidden = false;
   leaderboardBody.innerHTML = room.leaderboard.map((entry) => `<tr><td>${entry.place}</td><td>Участник ${entry.number}</td><td>${entry.bestLap == null ? "--:--.--" : formatTime(entry.bestLap)}</td><td>${entry.elapsed == null ? "--:--.--" : formatTime(entry.elapsed)}</td></tr>`).join("");
+}
+
+function applyConditions(isNight, isWet) {
+  night = isNight;
+  wet = isWet;
+  scene.background.setHex(night ? 0x07111f : 0x28623f);
+  ambient.intensity = night ? 0.42 : 2.2;
+  ambient.color.setHex(night ? 0x7896c4 : 0xe5f5dc);
+  sun.intensity = night ? 0.18 : 3.1;
+  sun.color.setHex(night ? 0x6d83b4 : 0xffedcd);
+  rain.visible = wet;
+  cars.forEach((car) => car.userData.headlamps?.forEach((lamp) => { lamp.intensity = night ? 5 : 0; }));
 }
 function carCollision(a, b) {
   const dx = a.position.x - b.position.x;
@@ -443,6 +487,22 @@ function tick(now) {
   lastTime = now;
   if (!track || !playerCar) return;
   if (active && running && raceRoom?.started && !localPlayer?.finished) {
+    if (wet) {
+      const rainAttribute = rain.geometry.getAttribute("position");
+      for (let index = 0; index < rainAttribute.count; index++) {
+        rainAttribute.array[index * 3 + 2] -= dt * 24;
+        if (rainAttribute.array[index * 3 + 2] < 0) rainAttribute.array[index * 3 + 2] = 35;
+      }
+      rainAttribute.needsUpdate = true;
+    }
+    if (wet) {
+      const rainAttribute = rain.geometry.getAttribute("position");
+      for (let index = 0; index < rainAttribute.count; index++) {
+        rainAttribute.array[index * 3 + 2] -= dt * 24;
+        if (rainAttribute.array[index * 3 + 2] < 0) rainAttribute.array[index * 3 + 2] = 35;
+      }
+      rainAttribute.needsUpdate = true;
+    }
     if (!lapStartedAt) lapStartedAt = elapsed;
     elapsed += dt * 1000;
     const accelerating = controls.accelerate ? 1 : 0;
@@ -456,6 +516,12 @@ function tick(now) {
     const steeringGrip = Math.min(1, car.speed / 4);
     heading = normalizeAngle(heading - car.steering * steeringGrip * (1.25 + car.speed * 0.05) * dt);
     const movement = car.speed * dt;
+    if (wet) {
+      car.lateralSpeed = THREE.MathUtils.damp(car.lateralSpeed, car.steering * car.speed * 0.055, 2.4, dt);
+      playerCar.position.x += -Math.sin(heading) * car.lateralSpeed * dt;
+      playerCar.position.y += Math.cos(heading) * car.lateralSpeed * dt;
+      heading = normalizeAngle(heading - car.steering * car.speed * 0.012 * dt);
+    }
     playerCar.position.x += Math.cos(heading) * movement;
     playerCar.position.y += Math.sin(heading) * movement;
     const nearest = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
@@ -513,7 +579,8 @@ function tick(now) {
     localPlayer.speed = car.speed;
     if (raceRoom && raceToken && now - lastStateSent > 150) {
       lastStateSent = now;
-      const payload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering };
+      const completedLaps = Math.max(0, lap - 1);
+      const payload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering, completedLaps, crossedLap: completedLaps > (raceRoom.conditionLap || 0) };
       if (raceFinished && !localFinishSent) {
         payload.finished = true;
         payload.elapsed = elapsed;

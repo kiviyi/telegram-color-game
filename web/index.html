@@ -93,6 +93,9 @@
           <label>Свой код комнаты <input id="race-custom-code" maxlength="64" placeholder="Необязательно"></label>
           <label>Количество участников <input id="race-player-count" type="number" min="1" max="8" value="1" required></label>
           <label>Количество кругов <input id="race-lap-count" type="number" min="1" max="5" value="3" required></label>
+          <label>Время суток <select id="race-time-of-day"><option value="day">День</option><option value="night">Ночь</option></select></label>
+          <label>Погода <select id="race-weather"><option value="dry">Сухо</option><option value="rain">Дождь</option></select></label>
+          <label class="race-checkbox"><input id="race-changing-conditions" type="checkbox"> Менять условия во время гонки</label>
           <button type="submit">Создать гоночную комнату</button>
         </form>
         <form id="race-join-form" hidden>
