@@ -436,7 +436,7 @@ function tick(now) {
     car.steering = THREE.MathUtils.damp(car.steering, steering, 9, dt);
     const previousRouteDistance = routeDistance;
     const steeringGrip = Math.min(1, car.speed / 4);
-    heading = normalizeAngle(heading - car.steering * steeringGrip * (0.75 + car.speed * 0.035) * dt);
+    heading = normalizeAngle(heading - car.steering * steeringGrip * (1.25 + car.speed * 0.05) * dt);
     const movement = car.speed * dt;
     playerCar.position.x += Math.cos(heading) * movement;
     playerCar.position.y += Math.sin(heading) * movement;
@@ -450,9 +450,9 @@ function tick(now) {
     const offsetX = playerCar.position.x - point.x;
     const offsetY = playerCar.position.y - point.y;
     const lateralOffset = offsetX * -point.dy + offsetY * point.dx;
-    if (Math.abs(lateralOffset) > 5.8) car.speed *= Math.exp(-dt * (Math.abs(lateralOffset) > 8 ? 5 : 2.2));
-    if (Math.abs(lateralOffset) > 10) {
-      const correction = THREE.MathUtils.clamp(lateralOffset - Math.sign(lateralOffset) * 8, -2, 2);
+    if (Math.abs(lateralOffset) > 5.8) car.speed *= Math.exp(-dt * (Math.abs(lateralOffset) > 8 ? 0.7 : 0.35));
+    if (Math.abs(lateralOffset) > 8) {
+      const correction = (lateralOffset - Math.sign(lateralOffset) * 8) * dt * 0.8;
       playerCar.position.x += point.dy * correction;
       playerCar.position.y -= point.dx * correction;
     }
