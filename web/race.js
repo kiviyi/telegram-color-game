@@ -446,15 +446,17 @@ function tick(now) {
     if (nearest.distance <= 7 && projectedDistance >= routeDistance - 1 && projectedDistance <= routeDistance + movement * 1.5) {
       routeDistance = Math.max(routeDistance, projectedDistance);
     }
-    const point = routePoint(routeDistance);
+    const nearestAfterMove = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
+    const point = routePoint(nearestAfterMove.routeDistance);
     const offsetX = playerCar.position.x - point.x;
     const offsetY = playerCar.position.y - point.y;
     const lateralOffset = offsetX * -point.dy + offsetY * point.dx;
-    if (Math.abs(lateralOffset) > 5.8) car.speed *= Math.exp(-dt * (Math.abs(lateralOffset) > 8 ? 0.7 : 0.35));
-    if (Math.abs(lateralOffset) > 8) {
-      const correction = (lateralOffset - Math.sign(lateralOffset) * 8) * dt * 0.8;
-      playerCar.position.x += point.dy * correction;
-      playerCar.position.y -= point.dx * correction;
+    const roadExcess = Math.max(0, Math.abs(lateralOffset) - 5.8);
+    if (roadExcess > 0) car.speed *= Math.exp(-dt * Math.min(1.2, roadExcess * 0.12));
+    if (roadExcess > 0) {
+      const correction = Math.min(roadExcess * 0.08, car.speed * dt * 0.18);
+      playerCar.position.x += Math.sign(lateralOffset) * point.dy * correction;
+      playerCar.position.y -= Math.sign(lateralOffset) * point.dx * correction;
     }
     car.heading = heading;
     playerCar.position.z = 0.7;
