@@ -46,6 +46,12 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .key-hint { text-align: right; }
 .race-controls { display: none; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 12px 12px; }
 .race-controls button { min-height: 48px; background: #303a3c; font-size: 1.2rem; touch-action: none; user-select: none; }
+.race-leaderboard { padding: 14px 16px 16px; border-top: 1px solid #38414a; }
+.race-leaderboard h2 { margin: 0 0 10px; font-size: 1rem; }
+.race-leaderboard table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.race-leaderboard th, .race-leaderboard td { padding: 7px 4px; border-bottom: 1px solid #38414a; text-align: right; font-variant-numeric: tabular-nums; }
+.race-leaderboard th:first-child, .race-leaderboard td:first-child, .race-leaderboard th:nth-child(2), .race-leaderboard td:nth-child(2) { text-align: left; }
+.race-leaderboard th { color: #99aaa0; font-size: .68rem; text-transform: uppercase; }
 @media (max-width: 620px) {
   .race-viewport { height: min(57vh, 480px); min-height: 300px; }
   .race-controls { display: grid; }

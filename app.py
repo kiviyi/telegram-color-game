@@ -54,6 +54,7 @@ class RacePlayer:
     steering: float = 0.0
     finished: bool = False
     elapsed: float | None = None
+    best_lap: float | None = None
     ready: bool = False
 
 
@@ -70,6 +71,20 @@ class RaceRoom:
 
 
 def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
+    ranked_players = sorted(
+        enumerate(room.players),
+        key=lambda item: (not item[1].finished, item[1].elapsed if item[1].elapsed is not None else float("inf"), -item[1].position),
+    )
+    leaderboard = [
+        {
+            "place": place,
+            "number": index + 1,
+            "finished": player.finished,
+            "elapsed": player.elapsed,
+            "bestLap": player.best_lap,
+        }
+        for place, (index, player) in enumerate(ranked_players, start=1)
+    ]
     return {
         "code": room.code,
         "maxPlayers": room.max_players,
@@ -95,6 +110,7 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
             for index, player in enumerate(room.players)
         ],
         "readyPlayers": sum(player.ready for player in room.players),
+        "leaderboard": leaderboard,
         "yourToken": token,
         "revision": room.revision,
     }
@@ -281,6 +297,11 @@ def update_race_state(code: str):
                 elapsed = 0.0
             player.finished = True
             player.elapsed = elapsed if math.isfinite(elapsed) else 0.0
+            try:
+                best_lap = float(payload.get("bestLap"))
+            except (TypeError, ValueError):
+                best_lap = None
+            player.best_lap = best_lap if best_lap is not None and math.isfinite(best_lap) and best_lap >= 0 else None
             player.speed = 0.0
         room.revision += 1
         return jsonify({"room": race_room_view(room, token)})
@@ -311,6 +332,7 @@ def ready_race(code: str):
                 current.steering = 0.0
                 current.finished = False
                 current.elapsed = None
+                current.best_lap = None
                 current.ready = False
         room.revision += 1
         return jsonify({"room": race_room_view(room, token)})

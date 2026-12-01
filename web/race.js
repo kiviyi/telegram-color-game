@@ -10,6 +10,8 @@ const timeLabel = document.querySelector("#race-time");
 const bestLabel = document.querySelector("#race-best");
 const speedLabel = document.querySelector("#race-speed");
 const roomInfo = document.querySelector("#race-room-info");
+const leaderboard = document.querySelector("#race-leaderboard");
+const leaderboardBody = document.querySelector("#race-leaderboard-body");
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x28623f);
 
@@ -43,6 +45,8 @@ let elapsed = 0;
 let speed = 0;
 let heading = 0;
 let lap = 1;
+let lapStartedAt = 0;
+let lapTimes = [];
 let routeDistance = 0;
 let startGateArmed = false;
 let previousStartGateSide = 0;
@@ -189,6 +193,8 @@ function resetRace(startImmediately = false) {
   const startOffset = ((localPlayer?.number || 1) - 1) * 2.4;
   startGateArmed = false;
   elapsed = 0;
+  lapStartedAt = 0;
+  lapTimes = [];
   running = startImmediately;
   raceFinished = false;
   localFinishSent = false;
@@ -245,6 +251,7 @@ function updateRaceRoom(room, token) {
   const finishedCount = room.players.filter((player) => player.finished).length;
   roomInfo.hidden = false;
   roomInfo.textContent = `Комната ${room.code} · ${room.players.length}/${room.maxPlayers} · кругов ${room.laps}`;
+  renderLeaderboard(room);
   document.querySelector("#race-lap").textContent = `${Math.min(lap, raceLaps)} / ${raceLaps}`;
   const otherPlayers = room.players.filter((player) => player.token !== token);
   otherPlayers.forEach((remote) => {
@@ -278,7 +285,7 @@ function updateRaceRoom(room, token) {
   }
   if (room.started && !room.finished && me.finished) {
     running = false;
-    message.innerHTML = `<strong>Финиш!</strong><p>Время: ${formatTime(me.elapsed || elapsed)}</p><p>Ожидаем остальных: ${finishedCount}/${room.players.length}</p><button type="button" data-race-action="exit">Выйти</button>`;
+    message.innerHTML = `<strong>Вы финишировали</strong><p>Время: ${formatTime(me.elapsed || elapsed)}</p><p>Ожидаем остальных: ${finishedCount}/${room.players.length}</p><button type="button" data-race-action="exit">Выйти</button>`;
     message.hidden = false;
   }
   if (room.started && !me.finished && !room.finished) {
@@ -352,6 +359,15 @@ function nearestRoutePoint(x, y) {
   }
   return nearest;
 }
+
+function renderLeaderboard(room) {
+  if (!room.finished || !room.leaderboard) {
+    leaderboard.hidden = true;
+    return;
+  }
+  leaderboard.hidden = false;
+  leaderboardBody.innerHTML = room.leaderboard.map((entry) => `<tr><td>${entry.place}</td><td>Участник ${entry.number}</td><td>${entry.bestLap == null ? "--:--.--" : formatTime(entry.bestLap)}</td><td>${entry.elapsed == null ? "--:--.--" : formatTime(entry.elapsed)}</td></tr>`).join("");
+}
 function carCollision(a, b) {
   const dx = a.position.x - b.position.x;
   const dy = a.position.y - b.position.y;
@@ -403,10 +419,11 @@ function updateHud() {
 function finishRace() {
   running = false;
   raceFinished = true;
+  const bestLap = Math.min(...lapTimes);
   const oldBest = Number(localStorage.getItem("race-best-ms")) || 0;
-  if (!oldBest || elapsed < oldBest) {
-    localStorage.setItem("race-best-ms", String(Math.round(elapsed)));
-    bestLabel.textContent = formatTime(elapsed);
+  if (!oldBest || bestLap < oldBest) {
+    localStorage.setItem("race-best-ms", String(Math.round(bestLap)));
+    bestLabel.textContent = formatTime(bestLap);
   }
   message.innerHTML = `ФИНИШ<br><span>${formatTime(elapsed)}</span>`;
   message.hidden = false;
@@ -415,7 +432,7 @@ function finishRace() {
     fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed }),
+      body: JSON.stringify({ playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap }),
     }).catch(() => {});
   }
 }
@@ -426,6 +443,7 @@ function tick(now) {
   lastTime = now;
   if (!track || !playerCar) return;
   if (active && running && raceRoom?.started && !localPlayer?.finished) {
+    if (!lapStartedAt) lapStartedAt = elapsed;
     elapsed += dt * 1000;
     const accelerating = controls.accelerate ? 1 : 0;
     const braking = controls.brake ? 1 : 0;
@@ -473,6 +491,8 @@ function tick(now) {
       + (playerCar.position.y - startY) * startTangent.dx;
     if (gateSide > 5 && routeDistance > 8) startGateArmed = true;
     if (startGateArmed && previousStartGateSide < 0 && gateSide >= 0 && Math.abs(gateOffset) <= 6.5) {
+      lapTimes.push(elapsed - lapStartedAt);
+      lapStartedAt = elapsed;
       lap += 1;
       startGateArmed = false;
       if (lap > raceLaps) finishRace();
@@ -497,6 +517,7 @@ function tick(now) {
       if (raceFinished && !localFinishSent) {
         payload.finished = true;
         payload.elapsed = elapsed;
+        payload.bestLap = Math.min(...lapTimes);
         localFinishSent = true;
       }
       fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).catch(() => {});
