@@ -5,6 +5,7 @@ const status = $("#status");
 const gameMenu = $("#game-menu");
 const lobby = $("#lobby");
 const game = $("#game");
+const raceLobby = $("#race-lobby");
 const board = $("#board");
 const colors = $("#colors");
 let room = null;
@@ -12,9 +13,22 @@ let playerToken = null;
 let pollTimer = null;
 let setupDraft = null;
 let readyRequestPending = false;
+let raceRoom = null;
+let raceToken = null;
+let racePollTimer = null;
+let racePollInFlight = false;
+let raceModulePromise = null;
 
-$(".game-option.available").addEventListener("click", () => openGame());
+$('.game-option.available[data-game="color-track"]').addEventListener("click", () => openGame());
+$('.game-option.available[data-game="racing"]').addEventListener("click", openRacing);
 $("#back-to-menu").addEventListener("click", () => {
+  if (!raceLobby.hidden) {
+    raceLobby.hidden = true;
+    gameMenu.hidden = false;
+    $("#back-to-menu").hidden = true;
+    return;
+  }
+  if (!$("#racing").hidden) window.dispatchEvent(new Event("race:exit"));
   gameMenu.hidden = false;
   lobby.hidden = true;
   status.hidden = true;
@@ -26,6 +40,31 @@ function openGame() {
   status.hidden = false;
   $("#back-to-menu").hidden = false;
 }
+function openRacing() {
+  gameMenu.hidden = true;
+  raceLobby.hidden = false;
+  $("#back-to-menu").hidden = false;
+  status.hidden = true;
+  loadRaceModule().catch((error) => {
+    $("#race-lobby-status").textContent = `Не удалось загрузить гонки: ${error.message}`;
+  });
+}
+function loadRaceModule() {
+  if (!raceModulePromise) {
+    raceModulePromise = import("/race.js?v=race-lobby-4").catch((error) => {
+      raceModulePromise = null;
+      throw error;
+    });
+  }
+  return raceModulePromise;
+}
+window.addEventListener("race:exit", () => leaveRaceRoom());
+window.addEventListener("race:closed", () => {
+  $("#racing").hidden = true;
+  raceLobby.hidden = true;
+  gameMenu.hidden = false;
+  $("#back-to-menu").hidden = true;
+});
 
 $("#show-create").addEventListener("click", () => switchMode("create"));
 $("#show-join").addEventListener("click", () => switchMode("join"));
@@ -50,6 +89,107 @@ $("#leave-game").addEventListener("click", leaveGame);
 $("#exit-after-victory").addEventListener("click", leaveGame);
 $("#continue-game").addEventListener("click", continueGame);
 $("#finish-setup").addEventListener("click", finishSetup);
+
+$("#race-show-create").addEventListener("click", () => switchRaceMode("create"));
+$("#race-show-join").addEventListener("click", () => switchRaceMode("join"));
+$("#race-create-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await sendRace("/api/races", "POST", {
+    roomCode: $("#race-custom-code").value.trim(),
+    maxPlayers: Number($("#race-player-count").value),
+    laps: Number($("#race-lap-count").value),
+  }, enterRaceRoom);
+});
+$("#race-join-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const code = $("#race-room-code").value.trim();
+  await sendRace(`/api/races/${encodeURIComponent(code)}/join`, "POST", {}, enterRaceRoom);
+});
+$("#race-reset").addEventListener("click", () => window.dispatchEvent(new Event("race:exit")));
+document.addEventListener("click", (event) => {
+  const action = event.target.closest("[data-race-action]")?.dataset.raceAction;
+  if (action === "continue") continueRace();
+  if (action === "exit") window.dispatchEvent(new Event("race:exit"));
+});
+window.addEventListener("race:closed", () => {
+  clearInterval(racePollTimer);
+  raceRoom = null;
+  raceToken = null;
+  sessionStorage.removeItem("race-session");
+});
+
+function switchRaceMode(mode) {
+  const create = mode === "create";
+  $("#race-create-form").hidden = !create;
+  $("#race-join-form").hidden = create;
+  $("#race-show-create").classList.toggle("active", create);
+  $("#race-show-join").classList.toggle("active", !create);
+  $("#race-lobby-status").textContent = "";
+}
+async function sendRace(url, method, body, callback) {
+  const message = $("#race-lobby-status");
+  try {
+    const response = await fetch(api(url), { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Ошибка сервера");
+    callback(data);
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+async function enterRaceRoom(data) {
+  try {
+    await loadRaceModule();
+  } catch (error) {
+    $("#race-lobby-status").textContent = `Не удалось загрузить гонки: ${error.message}`;
+    return;
+  }
+  raceRoom = data.room;
+  raceToken = data.playerToken;
+  sessionStorage.setItem("race-session", JSON.stringify({ code: raceRoom.code, playerToken: raceToken }));
+  raceLobby.hidden = true;
+  $("#racing").hidden = false;
+  $("#back-to-menu").hidden = true;
+  gameMenu.hidden = true;
+  window.dispatchEvent(new CustomEvent("race:join", { detail: { room: raceRoom, token: raceToken } }));
+  startRacePolling();
+}
+function startRacePolling() {
+  clearInterval(racePollTimer);
+  racePollTimer = setInterval(async () => {
+    if (!raceRoom || !raceToken || racePollInFlight) return;
+    racePollInFlight = true;
+    try {
+      const response = await fetch(api(`/api/races/${encodeURIComponent(raceRoom.code)}?playerToken=${encodeURIComponent(raceToken)}`), { cache: "no-store" });
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 403) window.dispatchEvent(new Event("race:closed"));
+        return;
+      }
+      raceRoom = (await response.json()).room;
+      window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
+    } catch { /* transient network errors are retried on the next poll */ }
+    finally { racePollInFlight = false; }
+  }, 1000);
+}
+async function continueRace() {
+  if (!raceRoom || !raceToken) return;
+  await sendRace(`/api/races/${encodeURIComponent(raceRoom.code)}/ready`, "POST", { playerToken: raceToken }, (data) => {
+    raceRoom = data.room;
+    window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
+  });
+}
+async function leaveRaceRoom() {
+  const current = raceRoom;
+  if (current && raceToken) await sendRace(`/api/races/${encodeURIComponent(current.code)}/leave`, "POST", { playerToken: raceToken }, () => {});
+  clearInterval(racePollTimer);
+  window.dispatchEvent(new Event("race:leave"));
+  window.dispatchEvent(new Event("race:closed"));
+}
+function clearRaceSession() {
+  raceRoom = null;
+  raceToken = null;
+  sessionStorage.removeItem("race-session");
+}
 async function send(url, method, body, callback) {
   try {
     const response = await fetch(api(url), { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body) });

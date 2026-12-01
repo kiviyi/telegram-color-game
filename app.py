@@ -3,6 +3,7 @@ import random
 import secrets
 import threading
 import re
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +18,7 @@ CORS(app)
 COLORS = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]
 rooms: dict[str, "Room"] = {}
 rooms_lock = threading.Lock()
+races: dict[str, "RaceRoom"] = {}
 
 
 @dataclass
@@ -41,10 +43,71 @@ class Room:
     revision: int = 0
 
 
+@dataclass
+class RacePlayer:
+    token: str
+    position: float = 0.0
+    x: float = 0.0
+    y: float = 0.0
+    heading: float = 0.0
+    speed: float = 0.0
+    steering: float = 0.0
+    finished: bool = False
+    elapsed: float | None = None
+    ready: bool = False
+
+
+@dataclass
+class RaceRoom:
+    code: str
+    max_players: int
+    laps: int
+    players: list[RacePlayer] = field(default_factory=list)
+    started: bool = False
+    revision: int = 0
+    round_number: int = 1
+    closed: bool = False
+
+
+def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
+    return {
+        "code": room.code,
+        "maxPlayers": room.max_players,
+        "laps": room.laps,
+        "started": room.started,
+        "finished": bool(room.players) and all(player.finished for player in room.players),
+        "round": room.round_number,
+        "closed": room.closed,
+        "players": [
+            {
+                "number": index + 1,
+                "token": player.token if player.token == token else None,
+                "position": player.position,
+                "x": player.x,
+                "y": player.y,
+                "heading": player.heading,
+                "speed": player.speed,
+                "steering": player.steering,
+                "finished": player.finished,
+                "elapsed": player.elapsed,
+                "ready": player.ready,
+            }
+            for index, player in enumerate(room.players)
+        ],
+        "readyPlayers": sum(player.ready for player in room.players),
+        "yourToken": token,
+        "revision": room.revision,
+    }
+
+
+def find_race_player(room: RaceRoom, token: str) -> RacePlayer | None:
+    return next((player for player in room.players if player.token == token), None)
+
+
 def make_code() -> str:
     while True:
         code = f"{random.randint(0, 999999):06d}"
-        if code not in rooms:
+        if code not in rooms and code not in races:
             return code
 
 
@@ -127,6 +190,148 @@ def prevent_api_caching(response):
 @app.get("/api/health")
 def health():
     return jsonify({"status": "ok"})
+
+
+@app.post("/api/races")
+def create_race():
+    payload = request.get_json(silent=True) or {}
+    try:
+        max_players = int(payload.get("maxPlayers", 1))
+        laps = int(payload.get("laps", 3))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Некорректные настройки гонки"}), 400
+    if not 1 <= max_players <= 8 or not 1 <= laps <= 5:
+        return jsonify({"error": "Участников: 1–8, кругов: 1–5"}), 400
+    requested_code = str(payload.get("roomCode", "")).strip()
+    with rooms_lock:
+        if requested_code:
+            if len(requested_code) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]+", requested_code):
+                return jsonify({"error": "Код должен содержать только латинские буквы, цифры, _ или -"}), 400
+            if requested_code in rooms or requested_code in races:
+                return jsonify({"error": "Комната с таким кодом уже существует"}), 409
+            code = requested_code
+        else:
+            code = make_code()
+        token = secrets.token_urlsafe(16)
+        room = RaceRoom(code=code, max_players=max_players, laps=laps)
+        room.players.append(RacePlayer(token=token))
+        room.started = max_players == 1
+        races[code] = room
+        return jsonify({"room": race_room_view(room, token), "playerToken": token}), 201
+
+
+@app.post("/api/races/<code>/join")
+def join_race(code: str):
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        if room.closed or room.started or len(room.players) >= room.max_players:
+            return jsonify({"error": "Гонка уже началась или комната заполнена"}), 409
+        token = secrets.token_urlsafe(16)
+        room.players.append(RacePlayer(token=token))
+        if len(room.players) == room.max_players:
+            room.started = True
+        room.revision += 1
+        return jsonify({"room": race_room_view(room, token), "playerToken": token})
+
+
+@app.get("/api/races/<code>")
+def get_race(code: str):
+    token = request.args.get("playerToken", "")
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        if find_race_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        return jsonify({"room": race_room_view(room, token)})
+
+
+@app.post("/api/races/<code>/state")
+def update_race_state(code: str):
+    payload = request.get_json(silent=True) or {}
+    token = payload.get("playerToken", "")
+    try:
+        values = {key: float(payload[key]) for key in ("position", "x", "y", "heading", "speed")}
+        values["steering"] = float(payload.get("steering", 0))
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Некорректное состояние автомобиля"}), 400
+    if any(not math.isfinite(value) for value in values.values()):
+        return jsonify({"error": "Некорректное состояние автомобиля"}), 400
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        player = find_race_player(room, token)
+        if player is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        if not room.started or room.closed or player.finished:
+            return jsonify({"room": race_room_view(room, token)})
+        player.position = max(0.0, min(values["position"], 100000.0))
+        player.x = max(-1000.0, min(values["x"], 1000.0))
+        player.y = max(-1000.0, min(values["y"], 1000.0))
+        player.heading = values["heading"]
+        player.speed = max(-100.0, min(values["speed"], 100.0))
+        player.steering = max(-1.0, min(values["steering"], 1.0))
+        if payload.get("finished"):
+            try:
+                elapsed = max(0.0, float(payload.get("elapsed", 0)))
+            except (TypeError, ValueError):
+                elapsed = 0.0
+            player.finished = True
+            player.elapsed = elapsed if math.isfinite(elapsed) else 0.0
+            player.speed = 0.0
+        room.revision += 1
+        return jsonify({"room": race_room_view(room, token)})
+
+
+@app.post("/api/races/<code>/ready")
+def ready_race(code: str):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        player = find_race_player(room, token)
+        if player is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        if room.closed or not all(current.finished for current in room.players):
+            return jsonify({"error": "Дождитесь окончания гонки всеми участниками"}), 409
+        player.ready = True
+        if all(current.ready for current in room.players):
+            room.round_number += 1
+            room.started = True
+            for current in room.players:
+                current.position = 0.0
+                current.x = 0.0
+                current.y = 0.0
+                current.heading = 0.0
+                current.speed = 0.0
+                current.steering = 0.0
+                current.finished = False
+                current.elapsed = None
+                current.ready = False
+        room.revision += 1
+        return jsonify({"room": race_room_view(room, token)})
+
+
+@app.post("/api/races/<code>/leave")
+def leave_race(code: str):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"ok": True})
+        if find_race_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        room.players = [player for player in room.players if player.token != token]
+        if not room.players:
+            del races[code]
+        else:
+            room.closed = True
+            room.revision += 1
+        return jsonify({"ok": True})
 
 
 @app.post("/api/rooms")

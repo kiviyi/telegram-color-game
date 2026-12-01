@@ -24,6 +24,33 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .game-copy small { color: #aeb7c5; font-size: .86rem; }
 .game-action { color: #d8f06a; font-size: .9rem; font-weight: 650; }
 .coming-label { color: #aeb7c5; font-size: .82rem; }
+.racing { width: 100%; margin-top: 14px; overflow: hidden; border: 1px solid #38414a; border-radius: 10px; background: #171d20; }
+.race-room-info { padding: 10px 16px; border-bottom: 1px solid #38414a; color: #bfcac2; font-size: .86rem; }
+.race-room-info[hidden] { display: none; }
+.race-hud { display: flex; align-items: center; gap: clamp(12px, 4vw, 34px); min-height: 70px; padding: 10px 16px; border-bottom: 1px solid #38414a; }
+.race-hud > div { display: grid; gap: 3px; }
+.hud-label { color: #99aaa0; font-size: .65rem; font-weight: 700; }
+.race-hud strong { font-variant-numeric: tabular-nums; font-size: 1rem; }
+.race-reset { margin-left: auto; width: 40px; height: 40px; padding: 0; background: #303a3c; font-size: 1.45rem; }
+.race-viewport { position: relative; width: 100%; height: min(64vh, 580px); min-height: 340px; background: #28623f; }
+#race-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.race-loading, .race-message { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(13,22,19,.82); text-align: center; font-size: 1.2rem; font-weight: 750; }
+.race-message { z-index: 1; }
+.race-message p { margin: 9px 0; font-size: .92rem; font-weight: 500; }
+.race-message button { margin: 6px; background: #4588d9; }
+.race-message button[data-race-action="exit"] { background: #9b3f52; }
+.race-message button:disabled { opacity: .6; }
+.race-footer { display: flex; align-items: center; gap: 7px; min-height: 48px; padding: 8px 16px; color: #aeb7b3; font-size: .72rem; }
+#race-speed { color: #d8f06a; font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.race-spacer { flex: 1; }
+.key-hint { text-align: right; }
+.race-controls { display: none; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 12px 12px; }
+.race-controls button { min-height: 48px; background: #303a3c; font-size: 1.2rem; touch-action: none; user-select: none; }
+@media (max-width: 620px) {
+  .race-viewport { height: min(57vh, 480px); min-height: 300px; }
+  .race-controls { display: grid; }
+  .key-hint { font-size: .65rem; }
+}
 .status { min-height: 1.4em; color: #afb4c4; } .card { background: #222534; border-radius: 14px; padding: 18px; margin-top: 14px; }
 .mode-buttons { display: flex; gap: 8px; margin-bottom: 18px; } button { border: 0; border-radius: 8px; padding: 11px 14px; color: #fff; background: #3b4053; font: inherit; cursor: pointer; }
 button.active, form button { background: #4588d9; } button:disabled { opacity: .35; cursor: not-allowed; }

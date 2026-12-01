@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#171923">
     <title>Игры с друзьями</title>
-    <link rel="stylesheet" href="/styles.css?v=game-menu">
-    <script src="/game.js?v=game-menu" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=race-lobby-4">
+    <script src="/game.js?v=race-lobby-4" defer></script>
+    <script type="importmap">
+      {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+    </script>
   </head>
   <body>
     <main>
@@ -16,17 +19,18 @@
       </header>
 
       <section id="game-menu" aria-labelledby="menu-title">
-        <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>1 доступна</span></div>
+        <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>2 доступны</span></div>
         <div class="game-list">
           <button class="game-option available" data-game="color-track" type="button">
             <span class="game-icon color-icon" aria-hidden="true">●</span>
             <span class="game-copy"><strong>Цветная дорожка</strong><small>Мультиплеерная игра на двоих</small></span>
             <span class="game-action">Играть</span>
           </button>
-          <div class="game-option unavailable" aria-disabled="true">
+          <button class="game-option available" data-game="racing" type="button">
             <span class="game-icon race-icon" aria-hidden="true">↗</span>
-            <span class="game-copy"><strong>Гонки</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
-          </div>
+            <span class="game-copy"><strong>Гонки</strong><small>Комнаты до 8 участников</small></span>
+            <span class="game-action">Играть</span>
+          </button>
           <div class="game-option unavailable" aria-disabled="true">
             <span class="game-icon kart-icon" aria-hidden="true">K</span>
             <span class="game-copy"><strong>Картинг</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
@@ -78,6 +82,45 @@
             <p id="ready-status"></p>
             <div class="victory-actions"><button id="continue-game" type="button">Продолжить</button><button id="exit-after-victory" type="button">Выйти</button></div>
           </div>
+      </section>
+
+      <section id="race-lobby" class="card" hidden>
+        <div class="mode-buttons">
+          <button id="race-show-create" class="active" type="button">Создать комнату</button>
+          <button id="race-show-join" type="button">Войти в комнату</button>
+        </div>
+        <form id="race-create-form">
+          <label>Свой код комнаты <input id="race-custom-code" maxlength="64" placeholder="Необязательно"></label>
+          <label>Количество участников <input id="race-player-count" type="number" min="1" max="8" value="1" required></label>
+          <label>Количество кругов <input id="race-lap-count" type="number" min="1" max="5" value="3" required></label>
+          <button type="submit">Создать гоночную комнату</button>
+        </form>
+        <form id="race-join-form" hidden>
+          <label>Код комнаты <input id="race-room-code" maxlength="64" placeholder="Введите код комнаты" required></label>
+          <button type="submit">Подключиться</button>
+        </form>
+        <p id="race-lobby-status" class="hint" aria-live="polite"></p>
+      </section>
+
+      <section id="racing" class="racing" hidden aria-label="Гоночная трасса">
+        <div id="race-room-info" class="race-room-info" hidden></div>
+        <div class="race-hud">
+          <div><span class="hud-label">КРУГ</span><strong id="race-lap">1 / 3</strong></div>
+          <div><span class="hud-label">ВРЕМЯ</span><strong id="race-time">00:00.00</strong></div>
+          <div><span class="hud-label">ЛУЧШЕЕ</span><strong id="race-best">--:--.--</strong></div>
+          <button id="race-reset" class="race-reset" type="button" aria-label="Выйти из комнаты" title="Выйти из комнаты">×</button>
+        </div>
+        <div class="race-viewport"><canvas id="race-canvas" aria-label="Вид сверху на гоночную трассу"></canvas>
+          <div id="race-message" class="race-message" hidden></div>
+          <div id="race-loading" class="race-loading">Загружаем трассу…</div>
+        </div>
+        <footer class="race-footer"><span id="race-speed">0</span><span>КМ/Ч</span><span class="race-spacer"></span><span class="key-hint">WASD / стрелки · пробел: тормоз</span></footer>
+        <div class="race-controls" aria-label="Управление машиной">
+          <button data-control="left" aria-label="Повернуть влево">←</button>
+          <button data-control="brake" aria-label="Тормоз">▼</button>
+          <button data-control="right" aria-label="Повернуть вправо">→</button>
+          <button data-control="accelerate" aria-label="Газ">▲</button>
+        </div>
       </section>
     </main>
   </body>
