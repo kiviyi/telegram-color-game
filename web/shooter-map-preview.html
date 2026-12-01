@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#171923">
+    <title>Карта шутера — предпросмотр</title>
+    <link rel="stylesheet" href="/styles.css?v=shooter-map-1">
+    <script type="importmap">
+      {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+    </script>
+  </head>
+  <body class="shooter-preview">
+    <canvas id="shooter-canvas" aria-label="Предпросмотр карты шутера от первого лица"></canvas>
+    <div id="shooter-hud" class="shooter-hud">
+      <div><span class="hud-label">ПОЗИЦИЯ</span><strong id="shooter-position">0 / 0 / 0</strong></div>
+      <div><span class="hud-label">ЗОНА</span><strong id="shooter-zone">—</strong></div>
+      <div><span class="hud-label">КОЛЛИЗИИ</span><strong id="shooter-colliders">0</strong></div>
+    </div>
+    <div id="shooter-hint" class="shooter-hint">
+      WASD — движение · мышь — обзор · Shift — бег · Space — прыжок · G — коллизии · R — спавн
+    </div>
+    <div id="shooter-loading" class="shooter-loading">Загружаем карту…</div>
+    <script src="/shooter-map-preview.js?v=shooter-map-1" type="module"></script>
+  </body>
+</html>

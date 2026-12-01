@@ -51,3 +51,35 @@ py bot.py
 - `web/race.js` — 3D-гонка на Three.js.
 - `web/assets/race-track.glb` — модель трассы и автомобилей.
 - `.env.example` — пример настроек секретов.
+
+## Карта шутера
+
+Карта для шутера от первого лица — промышленный завод 100×100 м. Она собрана
+скриптом в Blender, экспортирована в glTF и используется Three.js.
+
+Файлы:
+
+- `tools/build_shooter_map.py` — сборка карты, экспорт и превью.
+- `tools/map_lib.py` — примитивы и материалы (стены с проёмами, лестницы, перила, стеллажи, контейнеры).
+- `tools/map_zones_core.py` — земля, дороги, периметр, главный цех.
+- `tools/map_zones_outside.py` — склады, танковый парк, офис, силосы, площадка.
+- `web/assets/shooter-map.glb` — готовая карта (glTF 2.0, Draco, ~260 КБ).
+- `web/assets/shooter-map.collision.json` — 796 AABB-коллайдеров и 16 точек спавна.
+- `web/assets/shooter-map.blend` — исходник для правок в Blender.
+- `web/assets/previews/` — превью сверху и от первого лица.
+- `web/shooter-map-preview.html`, `web/shooter-map-preview.js` — предпросмотр карты в браузере.
+
+Пересобрать карту:
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --factory-startup --python tools\build_shooter_map.py
+```
+
+Флаг `--no-previews` пропускает рендер превью. Предпросмотр открывается по адресу
+http://127.0.0.1:5000/shooter-map-preview.html (WASD — движение, мышь — обзор,
+G — коллизии, R — спавн).
+
+Зоны карты: главный цех с прессами и мостками, склад на западе, танковый парк на
+востоке, логистический ангар, насосная, офис в два этажа, силосы и южная
+площадка с контейнерами. Кольцевая дорога связывает зоны, укрытия — контейнеры,
+ящики, бочки и бетонные блоки.

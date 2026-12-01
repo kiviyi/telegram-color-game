@@ -78,3 +78,15 @@ form { display: grid; gap: 14px; } label { display: grid; gap: 6px; color: #c4c8
 .victory { padding: 18px; border-radius: 12px; background: #f4d35e; color: #171923; font-size: 1.35rem; font-weight: 800; text-align: center; } .victory p { font-size: .95rem; font-weight: 500; } .victory-actions { display: flex; justify-content: center; gap: 10px; } .victory-actions button { background: #222534; }
 .victory-animation { animation: victory-pop .8s ease-in-out infinite alternate; }
 @keyframes victory-pop { from { transform: scale(1); box-shadow: 0 0 0 #f4d35e; } to { transform: scale(1.06); box-shadow: 0 0 28px #f4d35e; } }
+
+/* предпросмотр карты шутера */
+.shooter-preview { margin: 0; height: 100vh; overflow: hidden; background: #9fb6c9; }
+#shooter-canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+.shooter-hud { position: fixed; top: 12px; left: 12px; display: flex; gap: 22px; padding: 10px 14px; border-radius: 10px; background: rgba(18, 22, 30, .72); color: #e7ecf5; font-size: .82rem; backdrop-filter: blur(4px); pointer-events: none; }
+.shooter-hud > div { display: grid; gap: 3px; }
+.shooter-hud .hud-label { color: #9aa7bb; }
+.shooter-hud strong { font-variant-numeric: tabular-nums; }
+.shooter-hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgba(18, 22, 30, .68); color: #d6dcea; font-size: .8rem; white-space: nowrap; }
+.shooter-loading { position: fixed; inset: 0; display: grid; place-items: center; background: #171923; color: #d8f06a; font-size: 1.1rem; font-weight: 700; }
+.shooter-loading[hidden] { display: none; }
+@media (max-width: 620px) { .shooter-hint { font-size: .68rem; white-space: normal; text-align: center; } }
