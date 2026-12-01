@@ -11,16 +11,16 @@
     </script>
   </head>
   <body class="shooter-preview">
-    <canvas id="shooter-canvas" aria-label="Предпросмотр карты шутера от первого лица"></canvas>
-    <div id="shooter-hud" class="shooter-hud">
-      <div><span class="hud-label">ПОЗИЦИЯ</span><strong id="shooter-position">0 / 0 / 0</strong></div>
-      <div><span class="hud-label">ЗОНА</span><strong id="shooter-zone">—</strong></div>
-      <div><span class="hud-label">КОЛЛИЗИИ</span><strong id="shooter-colliders">0</strong></div>
+    <canvas id="map-canvas" aria-label="Предпросмотр карты шутера от первого лица"></canvas>
+    <div id="map-hud" class="map-hud">
+      <div><span class="hud-label">ПОЗИЦИЯ</span><strong id="map-position">0 / 0 / 0</strong></div>
+      <div><span class="hud-label">ЗОНА</span><strong id="map-zone">—</strong></div>
+      <div><span class="hud-label">КОЛЛИЗИИ</span><strong id="map-colliders">0</strong></div>
     </div>
-    <div id="shooter-hint" class="shooter-hint">
+    <div id="map-hint" class="map-hint">
       WASD — движение · мышь — обзор · Shift — бег · Space — прыжок · G — коллизии · R — спавн
     </div>
-    <div id="shooter-loading" class="shooter-loading">Загружаем карту…</div>
+    <div id="map-loading" class="map-loading">Загружаем карту…</div>
     <script src="/shooter-map-preview.js?v=shooter-map-1" type="module"></script>
   </body>
 </html>

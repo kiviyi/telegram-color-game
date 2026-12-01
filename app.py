@@ -4,7 +4,8 @@ import secrets
 import threading
 import re
 import math
-import random
+import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -136,7 +137,7 @@ def find_race_player(room: RaceRoom, token: str) -> RacePlayer | None:
 def make_code() -> str:
     while True:
         code = f"{random.randint(0, 999999):06d}"
-        if code not in rooms and code not in races:
+        if code not in rooms and code not in races and code not in shooter_rooms:
             return code
 
 
@@ -554,6 +555,592 @@ def leave(code: str):
         if code in rooms:
             room.revision += 1
         return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Шутер: комнаты, спавны, урон
+# ---------------------------------------------------------------------------
+
+SHOOTER_MODES = ("team", "ffa")
+SHOOTER_WEAPONS: dict[str, dict[str, Any]] = {
+    "Pistol": {
+        "damage": 26.0, "rpm": 340.0, "magazine": 15, "reserve": 60, "reload": 1.3,
+        "spread": 0.010, "auto": False, "range": 70.0, "pellets": 1, "headshot": 2.0,
+    },
+    "Rifle": {
+        "damage": 21.0, "rpm": 620.0, "magazine": 30, "reserve": 120, "reload": 2.0,
+        "spread": 0.016, "auto": True, "range": 90.0, "pellets": 1, "headshot": 1.8,
+    },
+    "Shotgun": {
+        "damage": 13.0, "rpm": 75.0, "magazine": 6, "reserve": 30, "reload": 2.9,
+        "spread": 0.070, "auto": False, "range": 26.0, "pellets": 9, "headshot": 1.4,
+    },
+    "Sniper": {
+        "damage": 95.0, "rpm": 48.0, "magazine": 5, "reserve": 20, "reload": 3.1,
+        "spread": 0.0015, "auto": False, "range": 220.0, "pellets": 1, "headshot": 2.2,
+    },
+}
+
+SHOOTER_GRENADES: dict[str, dict[str, Any]] = {
+    "frag": {"damage": 130.0, "radius": 9.0, "fuse": 2.6, "cooldown": 1.0},
+    "smoke": {"damage": 0.0, "radius": 6.5, "fuse": 1.2, "duration": 12.0, "cooldown": 1.0},
+}
+
+SHOOTER_TEAM_COLORS = {"A": "#3d8bfd", "B": "#f0563d"}
+SHOOTER_FFA_COLORS = [
+    "#f0563d", "#3d8bfd", "#43c07a", "#f2c14e", "#b06ef2",
+    "#39c4c4", "#f07ab0", "#f59142", "#8fdc5a", "#7f9cff",
+]
+SHOOTER_BOT_NAMES = (
+    "Бот-1", "Бот-2", "Бот-3", "Бот-4", "Бот-5", "Бот-6",
+    "Бот-7", "Бот-8", "Бот-9", "Бот-10", "Бот-11", "Бот-12",
+    "Бот-13", "Бот-14", "Бот-15",
+)
+SHOOTER_RESPAWN_TIME = 3.0
+SHOOTER_ROUND_TIME = 420.0
+SHOOTER_MAP_HALF = 51.0
+
+shooter_rooms: dict[str, "ShooterRoom"] = {}
+_shooter_spawns: list[tuple[float, float, float]] | None = None
+_shooter_boxes: list[tuple[float, float, float, float, float, float]] | None = None
+
+
+@dataclass
+class ShooterPlayer:
+    token: str
+    name: str
+    team: str
+    color: str
+    is_bot: bool = False
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    yaw: float = 0.0
+    pitch: float = 0.0
+    health: float = 100.0
+    alive: bool = True
+    weapon: str = "Rifle"
+    ammo: int = 30
+    reserve: int = 120
+    grenades: dict[str, int] = field(default_factory=lambda: {"frag": 2, "smoke": 2})
+    kills: int = 0
+    deaths: int = 0
+    score: int = 0
+    last_seen: float = 0.0
+    last_shot: float = 0.0
+    respawn_at: float = 0.0
+    reload_until: float = 0.0
+    target: str = "Rifle"
+    bot_waypoint: tuple[float, float] = (0.0, 0.0)
+    next_think: float = 0.0
+    last_tick: float = 0.0
+
+
+@dataclass
+class ShooterRoom:
+    code: str
+    mode: str
+    max_players: int
+    map_name: str = "factory"
+    players: list[ShooterPlayer] = field(default_factory=list)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    event_seq: int = 0
+    revision: int = 0
+    created_at: float = 0.0
+    round_ends_at: float = 0.0
+    bot_counter: int = 0
+
+
+def shooter_map_data() -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float, float, float, float]]]:
+    """Точки спавна и коллайдеры карты (glTF-координаты)."""
+    global _shooter_spawns, _shooter_boxes
+    if _shooter_spawns is None or _shooter_boxes is None:
+        spawns: list[tuple[float, float, float]] = []
+        boxes: list[tuple[float, float, float, float, float, float]] = []
+        path = os.path.join(WEB_DIR, "assets", "shooter-map.collision.json")
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            for spawn in data.get("spawns", []):
+                spawns.append((float(spawn["x"]), float(spawn["y"]), float(spawn["z"])))
+            for entry in data.get("boxes", []):
+                low = entry["min"]
+                high = entry["max"]
+                boxes.append((float(low[0]), float(low[1]), float(low[2]),
+                              float(high[0]), float(high[1]), float(high[2])))
+        except (OSError, ValueError, KeyError, TypeError):
+            spawns = [(0.0, 0.0, 0.0)]
+            boxes = []
+        _shooter_spawns = spawns
+        _shooter_boxes = boxes
+    return _shooter_spawns, _shooter_boxes
+
+
+def shooter_is_ally(room: ShooterRoom, first: ShooterPlayer, second: ShooterPlayer) -> bool:
+    if first is second:
+        return True
+    if room.mode == "team":
+        return first.team == second.team
+    return False
+
+
+def shooter_add_event(room: ShooterRoom, event_kind: str, **payload: Any) -> dict[str, Any]:
+    room.event_seq += 1
+    event = {"seq": room.event_seq, "kind": event_kind, "time": time.time(), **payload}
+    room.events.append(event)
+    if len(room.events) > 120:
+        del room.events[:-120]
+    return event
+
+
+def shooter_pick_spawn(room: ShooterRoom, player: ShooterPlayer) -> tuple[float, float, float]:
+    spawns, _ = shooter_map_data()
+    if not spawns:
+        return (0.0, 0.0, 0.0)
+    enemies = [
+        other for other in room.players
+        if other is not player and other.alive and not shooter_is_ally(room, player, other)
+    ]
+    def distance_to_enemies(spawn: tuple[float, float, float]) -> float:
+        if not enemies:
+            return 999.0
+        return min(math.dist((spawn[0], spawn[2]), (enemy.x, enemy.z)) for enemy in enemies)
+    best = max(spawns, key=distance_to_enemies)
+    return (best[0], best[1], best[2])
+
+
+def shooter_respawn(room: ShooterRoom, player: ShooterPlayer) -> None:
+    spawn = shooter_pick_spawn(room, player)
+    player.x, player.y, player.z = spawn
+    player.health = 100.0
+    player.alive = True
+    player.respawn_at = 0.0
+    weapon = SHOOTER_WEAPONS.get(player.weapon, SHOOTER_WEAPONS["Rifle"])
+    player.ammo = int(weapon["magazine"])
+    player.reserve = int(weapon["reserve"])
+    player.grenades = {"frag": 2, "smoke": 2}
+    shooter_add_event(room, "spawn", token=player.token, x=player.x, y=player.y, z=player.z)
+
+
+def shooter_damage(room: ShooterRoom, attacker: ShooterPlayer | None, victim: ShooterPlayer,
+                   damage: float, weapon: str) -> None:
+    if not victim.alive or damage <= 0:
+        return
+    victim.health = max(0.0, victim.health - damage)
+    if victim.health > 0.0:
+        return
+    victim.alive = False
+    victim.deaths += 1
+    victim.respawn_at = time.time() + SHOOTER_RESPAWN_TIME
+    killer_name = ""
+    killer_token = ""
+    if attacker is not None and attacker is not victim:
+        attacker.kills += 1
+        attacker.score += 1
+        killer_name = attacker.name
+        killer_token = attacker.token
+    shooter_add_event(room, "kill", killer=killer_name, killerToken=killer_token,
+                      victim=victim.name, victimToken=victim.token, weapon=weapon)
+
+
+def shooter_ray_box(origin: tuple[float, float, float], direction: tuple[float, float, float],
+                     box: tuple[float, float, float, float, float, float]) -> float | None:
+    """Пересечение луча с AABB, возвращает расстояние до входа или None."""
+    t_min = 0.0
+    t_max = 1e9
+    for axis in range(3):
+        low = box[axis]
+        high = box[axis + 3]
+        component = direction[axis]
+        if abs(component) < 1e-8:
+            if origin[axis] < low or origin[axis] > high:
+                return None
+            continue
+        t1 = (low - origin[axis]) / component
+        t2 = (high - origin[axis]) / component
+        if t1 > t2:
+            t1, t2 = t2, t1
+        t_min = max(t_min, t1)
+        t_max = min(t_max, t2)
+        if t_min > t_max:
+            return None
+    return t_min
+
+
+def shooter_has_line_of_sight(origin: tuple[float, float, float],
+                              target: tuple[float, float, float]) -> bool:
+    _, boxes = shooter_map_data()
+    dx = target[0] - origin[0]
+    dy = target[1] - origin[1]
+    dz = target[2] - origin[2]
+    distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if distance < 0.001:
+        return True
+    direction = (dx / distance, dy / distance, dz / distance)
+    for box in boxes:
+        hit = shooter_ray_box(origin, direction, box)
+        if hit is not None and hit < distance - 0.35:
+            return False
+    return True
+
+
+def shooter_update_bots(room: ShooterRoom, now: float) -> None:
+    for bot in room.players:
+        if not bot.is_bot:
+            continue
+        if not bot.alive:
+            if now >= bot.respawn_at:
+                shooter_respawn(room, bot)
+            continue
+
+        elapsed = min(0.25, max(0.0, now - bot.last_tick)) if bot.last_tick else 0.1
+        bot.last_tick = now
+
+        target: ShooterPlayer | None = None
+        best = 1e9
+        for other in room.players:
+            if other is bot or not other.alive:
+                continue
+            if shooter_is_ally(room, bot, other):
+                continue
+            distance = math.dist((bot.x, bot.z), (other.x, other.z))
+            if distance > 55.0:
+                continue
+            if not shooter_has_line_of_sight((bot.x, bot.y + 1.5, bot.z), (other.x, other.y + 1.2, other.z)):
+                continue
+            if distance < best:
+                best = distance
+                target = other
+
+        if target is not None:
+            dx = target.x - bot.x
+            dz = target.z - bot.z
+            dy = (target.y + 1.2) - (bot.y + 1.5)
+            planar = math.hypot(dx, dz)
+            bot.yaw = math.atan2(-dx, -dz)
+            bot.pitch = math.atan2(dy, max(0.01, planar))
+            spec = SHOOTER_WEAPONS.get(bot.weapon, SHOOTER_WEAPONS["Rifle"])
+            interval = 60.0 / spec["rpm"]
+            if now - bot.last_shot >= interval * random.uniform(1.3, 2.4):
+                bot.last_shot = now
+                accuracy = max(0.12, 0.8 - best / 70.0)
+                if random.random() < accuracy:
+                    headshot = random.random() < 0.16
+                    damage = spec["damage"] * random.uniform(0.65, 1.05)
+                    if headshot:
+                        damage *= spec["headshot"]
+                    shooter_damage(room, bot, target, damage, bot.weapon)
+                    shooter_add_event(room, "shot", token=bot.token, x=bot.x, y=bot.y + 1.5, z=bot.z,
+                                      yaw=bot.yaw, pitch=bot.pitch, weapon=bot.weapon)
+            # сближаемся, если цель далеко
+            if best > 16.0:
+                bot.x += (dx / max(0.01, planar)) * 2.4 * elapsed
+                bot.z += (dz / max(0.01, planar)) * 2.4 * elapsed
+        else:
+            if now >= bot.next_think or math.dist((bot.x, bot.z), bot.bot_waypoint) < 1.5:
+                bot.bot_waypoint = (random.uniform(-46.0, 46.0), random.uniform(-46.0, 46.0))
+                bot.next_think = now + random.uniform(4.0, 9.0)
+            dx = bot.bot_waypoint[0] - bot.x
+            dz = bot.bot_waypoint[1] - bot.z
+            distance = math.hypot(dx, dz)
+            if distance > 0.3:
+                bot.x += dx / distance * 3.2 * elapsed
+                bot.z += dz / distance * 3.2 * elapsed
+                bot.yaw = math.atan2(-dx, -dz)
+
+        bot.x = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, bot.x))
+        bot.z = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, bot.z))
+
+
+def shooter_room_view(room: ShooterRoom, token: str, since_seq: int = 0) -> dict[str, Any]:
+    now = time.time()
+    players = []
+    for player in room.players:
+        players.append({
+            "token": player.token,
+            "name": player.name,
+            "team": player.team,
+            "color": player.color,
+            "bot": player.is_bot,
+            "x": round(player.x, 2),
+            "y": round(player.y, 2),
+            "z": round(player.z, 2),
+            "yaw": round(player.yaw, 3),
+            "pitch": round(player.pitch, 3),
+            "health": round(player.health, 1),
+            "alive": player.alive,
+            "weapon": player.weapon,
+            "ammo": player.ammo,
+            "reserve": player.reserve,
+            "grenades": dict(player.grenades),
+            "kills": player.kills,
+            "deaths": player.deaths,
+            "score": player.score,
+            "respawnIn": round(max(0.0, player.respawn_at - now), 2) if not player.alive else 0.0,
+        })
+    team_scores: dict[str, int] = {}
+    for player in room.players:
+        if room.mode == "team":
+            team_scores[player.team] = team_scores.get(player.team, 0) + player.score
+    return {
+        "code": room.code,
+        "mode": room.mode,
+        "maxPlayers": room.max_players,
+        "map": room.map_name,
+        "players": players,
+        "teamScores": team_scores,
+        "events": [event for event in room.events if event["seq"] > since_seq],
+        "eventSeq": room.event_seq,
+        "timeLeft": round(max(0.0, room.round_ends_at - now), 1),
+        "yourToken": token,
+        "revision": room.revision,
+    }
+
+
+def shooter_assign_team(room: ShooterRoom) -> str:
+    if room.mode == "team":
+        counts = {"A": 0, "B": 0}
+        for player in room.players:
+            counts[player.team] = counts.get(player.team, 0) + 1
+        return "A" if counts["A"] <= counts["B"] else "B"
+    return ""
+
+
+def shooter_assign_color(room: ShooterRoom) -> str:
+    used = {player.color for player in room.players}
+    for color in SHOOTER_FFA_COLORS:
+        if color not in used:
+            return color
+    return random.choice(SHOOTER_FFA_COLORS)
+
+
+def shooter_add_player(room: ShooterRoom, name: str, is_bot: bool = False) -> ShooterPlayer:
+    team = shooter_assign_team(room)
+    if room.mode == "team":
+        color = SHOOTER_TEAM_COLORS.get(team, "#3d8bfd")
+    else:
+        color = shooter_assign_color(room)
+    token = f"bot-{room.bot_counter}" if is_bot else secrets.token_urlsafe(16)
+    if is_bot:
+        room.bot_counter += 1
+        index = room.bot_counter - 1
+        bot_name = SHOOTER_BOT_NAMES[index % len(SHOOTER_BOT_NAMES)]
+        if index >= len(SHOOTER_BOT_NAMES):
+            bot_name = f"Бот-{index + 1}"
+        name = bot_name
+    player = ShooterPlayer(token=token, name=name[:16], team=team, color=color, is_bot=is_bot)
+    room.players.append(player)
+    shooter_respawn(room, player)
+    return player
+
+
+@app.post("/api/shooter/rooms")
+def create_shooter_room():
+    payload = request.get_json(silent=True) or {}
+    mode = str(payload.get("mode", "team")).strip().lower()
+    if mode not in SHOOTER_MODES:
+        return jsonify({"error": "Режим должен быть team или ffa"}), 400
+    try:
+        max_players = int(payload.get("maxPlayers", 8))
+        bots = int(payload.get("bots", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Некорректные настройки комнаты"}), 400
+    max_players = max(2, min(16, max_players))
+    bots = max(0, min(max_players - 1, bots))
+    player_name = str(payload.get("playerName", "")).strip()[:16] or "Игрок"
+
+    with rooms_lock:
+        requested_code = str(payload.get("roomCode", "")).strip()
+        if requested_code:
+            if len(requested_code) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]+", requested_code):
+                return jsonify({"error": "Код должен содержать только латинские буквы, цифры, _ или -"}), 400
+            if requested_code in shooter_rooms:
+                return jsonify({"error": "Комната с таким кодом уже существует"}), 409
+            code = requested_code
+        else:
+            code = make_code()
+        now = time.time()
+        room = ShooterRoom(code=code, mode=mode, max_players=max_players,
+                           created_at=now, round_ends_at=now + SHOOTER_ROUND_TIME)
+        player = shooter_add_player(room, player_name)
+        for _ in range(bots):
+            shooter_add_player(room, "", is_bot=True)
+        shooter_rooms[code] = room
+        return jsonify({"room": shooter_room_view(room, player.token), "playerToken": player.token}), 201
+
+
+@app.post("/api/shooter/rooms/<code>/join")
+def join_shooter_room(code: str):
+    payload = request.get_json(silent=True) or {}
+    player_name = str(payload.get("playerName", "")).strip()[:16] or "Игрок"
+    with rooms_lock:
+        room = shooter_rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        if len(room.players) >= room.max_players:
+            return jsonify({"error": "Комната заполнена"}), 409
+        player = shooter_add_player(room, player_name)
+        room.revision += 1
+        return jsonify({"room": shooter_room_view(room, player.token), "playerToken": player.token})
+
+
+@app.post("/api/shooter/rooms/<code>/leave")
+def leave_shooter_room(code: str):
+    payload = request.get_json(silent=True) or {}
+    token = payload.get("playerToken", "")
+    with rooms_lock:
+        room = shooter_rooms.get(code)
+        if room is None:
+            return jsonify({"ok": True})
+        room.players = [player for player in room.players if player.token != token]
+        if not any(not player.is_bot for player in room.players):
+            shooter_rooms.pop(code, None)
+        else:
+            room.revision += 1
+        return jsonify({"ok": True})
+
+
+@app.get("/api/shooter/rooms/<code>")
+def get_shooter_room(code: str):
+    token = request.args.get("playerToken", "")
+    with rooms_lock:
+        room = shooter_rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        if not any(player.token == token for player in room.players):
+            return jsonify({"error": "Игрок не найден"}), 403
+        since = int(request.args.get("since", 0) or 0)
+        return jsonify({"room": shooter_room_view(room, token, since)})
+
+
+@app.post("/api/shooter/rooms/<code>/state")
+def shooter_state(code: str):
+    payload = request.get_json(silent=True) or {}
+    token = payload.get("playerToken", "")
+    with rooms_lock:
+        room = shooter_rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        player = next((current for current in room.players if current.token == token), None)
+        if player is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+
+        now = time.time()
+        try:
+            player.x = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, float(payload.get("x", player.x))))
+            player.y = max(-5.0, min(40.0, float(payload.get("y", player.y))))
+            player.z = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, float(payload.get("z", player.z))))
+            player.yaw = float(payload.get("yaw", player.yaw))
+            player.pitch = max(-1.5, min(1.5, float(payload.get("pitch", player.pitch))))
+        except (TypeError, ValueError):
+            pass
+        player.last_seen = now
+
+        for event in payload.get("events", []) or []:
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "switch":
+                weapon = str(event.get("weapon", ""))
+                if weapon in SHOOTER_WEAPONS:
+                    player.weapon = weapon
+                    spec = SHOOTER_WEAPONS[weapon]
+                    player.ammo = min(int(spec["magazine"]), int(payload.get("ammo", spec["magazine"])))
+            elif kind == "shot":
+                weapon = event.get("weapon", player.weapon)
+                spec = SHOOTER_WEAPONS.get(weapon)
+                if spec is None:
+                    continue
+                interval = 60.0 / spec["rpm"]
+                if now - player.last_shot < interval * 0.75:
+                    continue
+                player.last_shot = now
+                player.ammo = max(0, player.ammo - 1)
+                shooter_add_event(room, "shot", token=player.token, x=player.x, y=player.y + 1.5, z=player.z,
+                                  yaw=player.yaw, pitch=player.pitch, weapon=weapon)
+            elif kind == "hit":
+                weapon = event.get("weapon", player.weapon)
+                spec = SHOOTER_WEAPONS.get(weapon)
+                if spec is None:
+                    continue
+                if now - player.last_shot > 2.0 or not player.alive:
+                    continue
+                target = next((current for current in room.players
+                               if current.token == event.get("target")), None)
+                if target is None or target is player or not target.alive:
+                    continue
+                if shooter_is_ally(room, player, target):
+                    continue
+                try:
+                    damage = float(event.get("damage", spec["damage"]))
+                except (TypeError, ValueError):
+                    damage = spec["damage"]
+                damage = max(0.0, min(damage, spec["damage"] * spec["pellets"] * 1.2))
+                shooter_damage(room, player, target, damage, weapon)
+            elif kind == "grenade":
+                grenade_kind = str(event.get("kind", "frag"))
+                spec = SHOOTER_GRENADES.get(grenade_kind)
+                if spec is None:
+                    continue
+                try:
+                    position = [float(value) for value in event.get("position", [0, 0, 0])]
+                except (TypeError, ValueError):
+                    continue
+                if len(position) != 3:
+                    continue
+                player.grenades[grenade_kind] = max(0, player.grenades.get(grenade_kind, 0) - 1)
+                shooter_add_event(room, "grenadeThrow", token=player.token, grenade=grenade_kind,
+                                  x=position[0], y=position[1], z=position[2])
+            elif kind == "explosion":
+                grenade_kind = str(event.get("kind", "frag"))
+                spec = SHOOTER_GRENADES.get(grenade_kind)
+                if spec is None:
+                    continue
+                try:
+                    position = [float(value) for value in event.get("position", [0, 0, 0])]
+                except (TypeError, ValueError):
+                    continue
+                if len(position) != 3:
+                    continue
+                if grenade_kind == "frag":
+                    shooter_add_event(room, "explosion", token=player.token, grenade="frag",
+                                      x=position[0], y=position[1], z=position[2],
+                                      radius=spec["radius"], damage=spec["damage"])
+                    for other in room.players:
+                        if not other.alive or shooter_is_ally(room, player, other):
+                            continue
+                        distance = math.dist(position, (other.x, other.y + 0.9, other.z))
+                        if distance > spec["radius"]:
+                            continue
+                        falloff = 1.0 - (distance / spec["radius"]) * 0.75
+                        shooter_damage(room, player, other, spec["damage"] * falloff, "Frag")
+                else:
+                    shooter_add_event(room, "smoke", token=player.token, grenade="smoke",
+                                      x=position[0], y=position[1], z=position[2],
+                                      radius=spec["radius"], duration=spec["duration"])
+            elif kind == "respawn":
+                if not player.alive:
+                    shooter_respawn(room, player)
+
+        if not player.alive and now >= player.respawn_at:
+            shooter_respawn(room, player)
+
+        shooter_update_bots(room, now)
+
+        if now >= room.round_ends_at:
+            shooter_add_event(room, "round", scores={player.name: player.score for player in room.players})
+            for current in room.players:
+                current.kills = 0
+                current.deaths = 0
+                current.score = 0
+            room.round_ends_at = now + SHOOTER_ROUND_TIME
+            room.revision += 1
+
+        try:
+            since = int(payload.get("since", 0) or 0)
+        except (TypeError, ValueError):
+            since = 0
+        return jsonify({"room": shooter_room_view(room, token, since)})
 
 
 if __name__ == "__main__":

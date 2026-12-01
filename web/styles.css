@@ -81,12 +81,62 @@ form { display: grid; gap: 14px; } label { display: grid; gap: 6px; color: #c4c8
 
 /* предпросмотр карты шутера */
 .shooter-preview { margin: 0; height: 100vh; overflow: hidden; background: #9fb6c9; }
-#shooter-canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
-.shooter-hud { position: fixed; top: 12px; left: 12px; display: flex; gap: 22px; padding: 10px 14px; border-radius: 10px; background: rgba(18, 22, 30, .72); color: #e7ecf5; font-size: .82rem; backdrop-filter: blur(4px); pointer-events: none; }
-.shooter-hud > div { display: grid; gap: 3px; }
-.shooter-hud .hud-label { color: #9aa7bb; }
-.shooter-hud strong { font-variant-numeric: tabular-nums; }
-.shooter-hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgba(18, 22, 30, .68); color: #d6dcea; font-size: .8rem; white-space: nowrap; }
-.shooter-loading { position: fixed; inset: 0; display: grid; place-items: center; background: #171923; color: #d8f06a; font-size: 1.1rem; font-weight: 700; }
+#map-canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+.map-hud { position: fixed; top: 12px; left: 12px; display: flex; gap: 22px; padding: 10px 14px; border-radius: 10px; background: rgba(18, 22, 30, .72); color: #e7ecf5; font-size: .82rem; backdrop-filter: blur(4px); pointer-events: none; }
+.map-hud > div { display: grid; gap: 3px; }
+.map-hud .hud-label { color: #9aa7bb; }
+.map-hud strong { font-variant-numeric: tabular-nums; }
+.map-hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgba(18, 22, 30, .68); color: #d6dcea; font-size: .8rem; white-space: nowrap; }
+.map-loading { position: fixed; inset: 0; display: grid; place-items: center; background: #171923; color: #d8f06a; font-size: 1.1rem; font-weight: 700; }
+.map-loading[hidden] { display: none; }
+@media (max-width: 620px) { .map-hint { font-size: .68rem; white-space: normal; text-align: center; } }
+
+/* шутер от первого лица */
+.shooter { position: fixed; inset: 0; margin: 0; overflow: hidden; background: #9fb6c9; }
+#shooter-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.shooter-loading { position: absolute; inset: 0; display: grid; place-items: center; background: #171923; color: #d8f06a; font-size: 1.1rem; font-weight: 700; }
 .shooter-loading[hidden] { display: none; }
-@media (max-width: 620px) { .shooter-hint { font-size: .68rem; white-space: normal; text-align: center; } }
+.shooter-hud { position: absolute; inset: 0; pointer-events: none; color: #eef2f8; font-variant-numeric: tabular-nums; }
+.shooter-hud-top { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; align-items: center; gap: 14px; }
+.shooter-score, .shooter-timer { padding: 6px 12px; border-radius: 8px; background: rgba(16, 20, 28, .6); font-size: .82rem; font-weight: 650; backdrop-filter: blur(4px); }
+.shooter-timer { margin-left: auto; }
+.shooter-exit { width: 34px; height: 34px; padding: 0; border-radius: 8px; background: rgba(150, 50, 60, .8); font-size: 1.2rem; line-height: 1; pointer-events: auto; }
+.shooter-killfeed { position: absolute; top: 52px; right: 12px; display: grid; gap: 4px; justify-items: end; }
+.shooter-feed-row { padding: 4px 10px; border-radius: 6px; background: rgba(16, 20, 28, .62); font-size: .74rem; }
+.shooter-crosshair { position: absolute; top: 50%; left: 50%; width: 0; height: 0; --gap: 10px; }
+.shooter-crosshair i { position: absolute; background: rgba(255, 255, 255, .85); box-shadow: 0 0 3px rgba(0, 0, 0, .7); }
+.shooter-crosshair i:nth-child(1) { left: -1px; top: calc(-1 * var(--gap) - 9px); width: 2px; height: 9px; }
+.shooter-crosshair i:nth-child(2) { left: -1px; top: var(--gap); width: 2px; height: 9px; }
+.shooter-crosshair i:nth-child(3) { top: -1px; left: calc(-1 * var(--gap) - 9px); width: 9px; height: 2px; }
+.shooter-crosshair i:nth-child(4) { top: -1px; left: var(--gap); width: 9px; height: 2px; }
+.shooter-hitmarker { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(.6); font-size: 1.5rem; color: #fff; opacity: 0; text-shadow: 0 0 4px rgba(0, 0, 0, .8); }
+.shooter-hitmarker.active { animation: shooter-hit .28s ease-out; }
+.shooter-hitmarker.headshot { color: #ffd34d; }
+@keyframes shooter-hit { from { opacity: 1; transform: translate(-50%, -50%) scale(.7); } to { opacity: 0; transform: translate(-50%, -50%) scale(1.4); } }
+.shooter-hud-bottom { position: absolute; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.shooter-health { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(16, 20, 28, .62); }
+.shooter-health strong { font-size: 1.25rem; }
+.shooter-bar { width: clamp(90px, 26vw, 190px); height: 9px; border-radius: 5px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+.shooter-bar i { display: block; width: 100%; height: 100%; background: #7ddc84; transition: width .18s linear; }
+.shooter-bar i.low { background: #f2564d; }
+.shooter-ammo { display: flex; align-items: baseline; gap: 6px; padding: 8px 14px; border-radius: 10px; background: rgba(16, 20, 28, .62); }
+.shooter-ammo strong { font-size: 1.7rem; line-height: 1; }
+.shooter-ammo span { color: #a9b4c6; font-size: .85rem; }
+.shooter-ammo .hud-label { margin-left: 6px; }
+.shooter-grenade-row { position: absolute; left: 12px; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 62px); display: flex; gap: 8px; }
+.shooter-grenade { padding: 4px 10px; border-radius: 6px; background: rgba(16, 20, 28, .6); font-size: .74rem; }
+.shooter-grenade.empty { opacity: .4; }
+.shooter-death { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); display: grid; gap: 6px; justify-items: center; padding: 16px 26px; border-radius: 12px; background: rgba(20, 10, 12, .78); }
+.shooter-death strong { font-size: 1.3rem; color: #ff7a6d; }
+.shooter-death span { color: #d7cdd0; font-size: .85rem; }
+.shooter-weapon-row { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); display: grid; gap: 6px; pointer-events: auto; }
+.shooter-weapon { min-width: 96px; padding: 8px 10px; background: rgba(16, 20, 28, .6); font-size: .76rem; text-align: left; }
+.shooter-weapon.active { background: #4588d9; }
+.shooter-touch { position: absolute; inset: auto 0 0 0; height: 190px; pointer-events: none; }
+.shooter-joystick { position: absolute; left: 18px; bottom: max(18px, env(safe-area-inset-bottom)); width: 116px; height: 116px; border-radius: 50%; background: rgba(20, 26, 34, .45); border: 1px solid rgba(255, 255, 255, .18); pointer-events: auto; touch-action: none; }
+.shooter-joystick i { position: absolute; top: 50%; left: 50%; width: 48px; height: 48px; margin: 0; border-radius: 50%; background: rgba(255, 255, 255, .3); transform: translate(-50%, -50%); }
+.shooter-touch-buttons { position: absolute; right: 16px; bottom: max(18px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(2, 62px); gap: 10px; pointer-events: auto; }
+.shooter-touch-buttons button { width: 62px; height: 62px; border-radius: 50%; background: rgba(40, 48, 60, .72); font-size: 1.3rem; touch-action: none; user-select: none; }
+#shooter-fire { background: rgba(200, 70, 60, .78); }
+@media (pointer: fine) { .shooter-touch { display: none; } }
+@media (max-width: 620px) { .shooter-weapon-row { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 200px); right: 10px; grid-template-columns: repeat(2, auto); } .shooter-weapon { min-width: 74px; font-size: .68rem; } }

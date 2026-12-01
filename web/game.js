@@ -19,12 +19,22 @@ let racePollTimer = null;
 let racePollInFlight = false;
 let raceModulePromise = null;
 let raceConditionLap = 0;
+let shooterRoom = null;
+let shooterToken = null;
+let shooterModulePromise = null;
 
 $('.game-option.available[data-game="color-track"]').addEventListener("click", () => openGame());
 $('.game-option.available[data-game="racing"]').addEventListener("click", openRacing);
+$('.game-option.available[data-game="shooter"]').addEventListener("click", openShooter);
 $("#back-to-menu").addEventListener("click", () => {
   if (!raceLobby.hidden) {
     raceLobby.hidden = true;
+    gameMenu.hidden = false;
+    $("#back-to-menu").hidden = true;
+    return;
+  }
+  if (!$("#shooter-lobby").hidden) {
+    $("#shooter-lobby").hidden = true;
     gameMenu.hidden = false;
     $("#back-to-menu").hidden = true;
     return;
@@ -130,6 +140,122 @@ function switchRaceMode(mode) {
   $("#race-show-join").classList.toggle("active", !create);
   $("#race-lobby-status").textContent = "";
 }
+/* ---------------------------------------------------------------- шутер --- */
+function openShooter() {
+  gameMenu.hidden = true;
+  $("#shooter-lobby").hidden = false;
+  $("#back-to-menu").hidden = false;
+  status.hidden = true;
+  $("#shooter-lobby-status").textContent = "";
+}
+function loadShooterModule() {
+  if (!shooterModulePromise) {
+    shooterModulePromise = import("/shooter.js?v=shooter-1").catch((error) => {
+      shooterModulePromise = null;
+      throw error;
+    });
+  }
+  return shooterModulePromise;
+}
+$("#shooter-show-create").addEventListener("click", () => switchShooterMode("create"));
+$("#shooter-show-join").addEventListener("click", () => switchShooterMode("join"));
+function switchShooterMode(mode) {
+  const create = mode === "create";
+  $("#shooter-create-form").hidden = !create;
+  $("#shooter-join-form").hidden = create;
+  $("#shooter-show-create").classList.toggle("active", create);
+  $("#shooter-show-join").classList.toggle("active", !create);
+  $("#shooter-lobby-status").textContent = "";
+}
+$("#shooter-create-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await sendShooter("/api/shooter/rooms", "POST", {
+    roomCode: $("#shooter-custom-code").value.trim(),
+    mode: $("#shooter-mode").value,
+    maxPlayers: Number($("#shooter-player-count").value),
+    bots: Number($("#shooter-bot-count").value),
+    playerName: $("#shooter-player-name").value.trim(),
+  }, enterShooterRoom);
+});
+$("#shooter-join-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const code = $("#shooter-room-code").value.trim();
+  await sendShooter(`/api/shooter/rooms/${encodeURIComponent(code)}/join`, "POST", {
+    playerName: $("#shooter-join-name").value.trim(),
+  }, enterShooterRoom);
+});
+$("#shooter-exit").addEventListener("click", () => leaveShooterRoom());
+async function sendShooter(url, method, body, callback) {
+  const message = $("#shooter-lobby-status");
+  try {
+    const response = await fetch(api(url), { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Ошибка сервера");
+    callback(data);
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+async function enterShooterRoom(data) {
+  try {
+    await loadShooterModule();
+  } catch (error) {
+    $("#shooter-lobby-status").textContent = `Не удалось загрузить шутер: ${error.message}`;
+    return;
+  }
+  shooterRoom = data.room;
+  shooterToken = data.playerToken;
+  sessionStorage.setItem("shooter-session", JSON.stringify({ code: shooterRoom.code, playerToken: shooterToken }));
+  $("#shooter-lobby").hidden = true;
+  gameMenu.hidden = true;
+  $("#back-to-menu").hidden = true;
+  $("#shooter").hidden = false;
+  document.body.style.overflow = "hidden";
+  try {
+    await shooterModulePromise.then((module) => module.startShooter(shooterRoom, shooterToken));
+  } catch (error) {
+    $("#shooter-lobby-status").textContent = `Не удалось начать бой: ${error.message}`;
+    $("#shooter").hidden = true;
+    $("#shooter-lobby").hidden = false;
+    document.body.style.overflow = "";
+  }
+}
+async function leaveShooterRoom() {
+  const current = shooterRoom;
+  const token = shooterToken;
+  shooterRoom = null;
+  shooterToken = null;
+  if (current && token) {
+    await fetch(api(`/api/shooter/rooms/${encodeURIComponent(current.code)}/leave`), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ playerToken: token }),
+    }).catch(() => {});
+  }
+  if (shooterModulePromise) {
+    const module = await shooterModulePromise.catch(() => null);
+    if (module) module.stopShooter();
+  }
+  sessionStorage.removeItem("shooter-session");
+  $("#shooter").hidden = true;
+  $("#shooter-lobby").hidden = false;
+  document.body.style.overflow = "";
+  gameMenu.hidden = false;
+  $("#back-to-menu").hidden = true;
+}
+window.addEventListener("shooter:closed", () => {
+  shooterRoom = null;
+  shooterToken = null;
+  sessionStorage.removeItem("shooter-session");
+  if (shooterModulePromise) {
+    shooterModulePromise.then((module) => module.stopShooter()).catch(() => {});
+  }
+  $("#shooter").hidden = true;
+  $("#shooter-lobby").hidden = false;
+  document.body.style.overflow = "";
+  gameMenu.hidden = false;
+  $("#back-to-menu").hidden = true;
+  $("#shooter-lobby-status").textContent = "Комната закрыта.";
+});
+
 async function sendRace(url, method, body, callback) {
   const message = $("#race-lobby-status");
   try {
@@ -334,4 +460,18 @@ if (saved) {
     if (!response.ok) return;
     const data = await response.json(); room = data.room; setupDraft = null; gameMenu.hidden = true; lobby.hidden = true; status.hidden = false; $("#back-to-menu").hidden = true; game.hidden = false; render(room); startPolling();
   });
+}
+
+const shooterSaved = JSON.parse(sessionStorage.getItem("shooter-session") || "null");
+if (shooterSaved) {
+  fetch(api(`/api/shooter/rooms/${encodeURIComponent(shooterSaved.code)}?playerToken=${encodeURIComponent(shooterSaved.playerToken)}`))
+    .then(async (response) => {
+      if (!response.ok) {
+        sessionStorage.removeItem("shooter-session");
+        return;
+      }
+      const data = await response.json();
+      await enterShooterRoom({ room: data.room, playerToken: shooterSaved.playerToken });
+    })
+    .catch(() => sessionStorage.removeItem("shooter-session"));
 }

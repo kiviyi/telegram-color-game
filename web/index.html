@@ -19,7 +19,7 @@
       </header>
 
       <section id="game-menu" aria-labelledby="menu-title">
-        <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>2 доступны</span></div>
+        <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>3 доступны</span></div>
         <div class="game-list">
           <button class="game-option available" data-game="color-track" type="button">
             <span class="game-icon color-icon" aria-hidden="true">●</span>
@@ -35,10 +35,11 @@
             <span class="game-icon kart-icon" aria-hidden="true">K</span>
             <span class="game-copy"><strong>Картинг</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
           </div>
-          <div class="game-option unavailable" aria-disabled="true">
+          <button class="game-option available" data-game="shooter" type="button">
             <span class="game-icon shooter-icon" aria-hidden="true">+</span>
-            <span class="game-copy"><strong>Шутер</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
-          </div>
+            <span class="game-copy"><strong>Шутер</strong><small>Комнаты до 16 участников</small></span>
+            <span class="game-action">Играть</span>
+          </button>
           <div class="game-option unavailable" aria-disabled="true">
             <span class="game-icon monopoly-icon" aria-hidden="true">₽</span>
             <span class="game-copy"><strong>Монополия</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
@@ -103,6 +104,72 @@
           <button type="submit">Подключиться</button>
         </form>
         <p id="race-lobby-status" class="hint" aria-live="polite"></p>
+      </section>
+
+      <section id="shooter-lobby" class="card" hidden>
+        <div class="mode-buttons">
+          <button id="shooter-show-create" class="active" type="button">Создать комнату</button>
+          <button id="shooter-show-join" type="button">Войти в комнату</button>
+        </div>
+        <form id="shooter-create-form">
+          <label>Свой код комнаты <input id="shooter-custom-code" maxlength="64" placeholder="Необязательно"></label>
+          <label>Режим <select id="shooter-mode"><option value="team">Команда на команду</option><option value="ffa">Каждый сам за себя</option></select></label>
+          <label>Имя игрока <input id="shooter-player-name" maxlength="16" placeholder="Игрок"></label>
+          <label>Участников в комнате <input id="shooter-player-count" type="number" min="2" max="16" value="8" required></label>
+          <label>Ботов <input id="shooter-bot-count" type="number" min="0" max="15" value="3" required></label>
+          <button type="submit">Создать комнату</button>
+        </form>
+        <form id="shooter-join-form" hidden>
+          <label>Код комнаты <input id="shooter-room-code" maxlength="64" placeholder="Введите код комнаты" required></label>
+          <label>Имя игрока <input id="shooter-join-name" maxlength="16" placeholder="Игрок"></label>
+          <button type="submit">Подключиться</button>
+        </form>
+        <p id="shooter-lobby-status" class="hint" aria-live="polite"></p>
+      </section>
+
+      <section id="shooter" class="shooter" hidden aria-label="Шутер от первого лица">
+        <canvas id="shooter-canvas" aria-label="Шутер от первого лица"></canvas>
+        <div id="shooter-loading" class="shooter-loading">Загружаем карту…</div>
+
+        <div class="shooter-hud">
+          <div class="shooter-hud-top">
+            <div class="shooter-score" id="shooter-score">—</div>
+            <div class="shooter-timer" id="shooter-timer">7:00</div>
+            <button id="shooter-exit" class="shooter-exit" type="button" aria-label="Выйти из боя">×</button>
+          </div>
+          <div class="shooter-killfeed" id="shooter-killfeed"></div>
+          <div class="shooter-crosshair" id="shooter-crosshair"><i></i><i></i><i></i><i></i></div>
+          <div class="shooter-hitmarker" id="shooter-hitmarker">✕</div>
+          <div class="shooter-hud-bottom">
+            <div class="shooter-health">
+              <span class="hud-label">ЗДОРОВЬЕ</span>
+              <div class="shooter-bar"><i id="shooter-health-bar"></i></div>
+              <strong id="shooter-health">100</strong>
+            </div>
+            <div class="shooter-ammo">
+              <strong id="shooter-ammo">30</strong><span id="shooter-reserve">/ 120</span>
+              <span class="hud-label" id="shooter-weapon">АВТОМАТ</span>
+            </div>
+          </div>
+          <div class="shooter-grenade-row" id="shooter-grenades"></div>
+          <div class="shooter-death" id="shooter-death" hidden>
+            <strong>Вы погибли</strong>
+            <span id="shooter-death-timer">Возрождение через 3 с</span>
+          </div>
+        </div>
+
+        <div class="shooter-weapon-row" id="shooter-weapons"></div>
+
+        <div class="shooter-touch" aria-label="Управление">
+          <div class="shooter-joystick" id="shooter-joystick"><i id="shooter-joystick-knob"></i></div>
+          <div class="shooter-touch-buttons">
+            <button id="shooter-scope" type="button" aria-label="Прицел">◎</button>
+            <button id="shooter-smoke-button" type="button" aria-label="Дымовая граната">☁</button>
+            <button id="shooter-reload" type="button" aria-label="Перезарядка">⟳</button>
+            <button id="shooter-jump" type="button" aria-label="Прыжок">⤴</button>
+            <button id="shooter-fire" type="button" aria-label="Огонь">●</button>
+          </div>
+        </div>
       </section>
 
       <section id="racing" class="racing" hidden aria-label="Гоночная трасса">

@@ -12,11 +12,11 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 
-const canvas = document.querySelector("#shooter-canvas");
-const loading = document.querySelector("#shooter-loading");
-const positionLabel = document.querySelector("#shooter-position");
-const zoneLabel = document.querySelector("#shooter-zone");
-const colliderLabel = document.querySelector("#shooter-colliders");
+const canvas = document.querySelector("#map-canvas");
+const loading = document.querySelector("#map-loading");
+const positionLabel = document.querySelector("#map-position");
+const zoneLabel = document.querySelector("#map-zone");
+const colliderLabel = document.querySelector("#map-colliders");
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fb6c9);
