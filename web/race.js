@@ -351,8 +351,7 @@ function resolveTrackCollision(distance, offset) {
     const ny = tangentX / length;
     const x = p.x + nx * corrected;
     const y = p.y + ny * corrected;
-    const nearest = nearestRoutePoint(x, y);
-    if (nearest.distance > 7.0) corrected = THREE.MathUtils.clamp(corrected, -6.7, 6.7);
+    if (distanceFromRoute(x, y) > 7.0) corrected = THREE.MathUtils.clamp(corrected, -6.7, 6.7);
   }
   return corrected;
 }
@@ -368,6 +367,18 @@ function nearestRoutePoint(x, y) {
     if (distance < nearest.distance) nearest = { distance, routeDistance: segment.start + segment.length * t };
   }
   return nearest;
+}
+function distanceFromRoute(x, y) {
+  let nearestDistanceSquared = Infinity;
+  for (const segment of routeMetrics.segments) {
+    const dx = segment.b[0] - segment.a[0];
+    const dy = segment.b[1] - segment.a[1];
+    const t = THREE.MathUtils.clamp(((x - segment.a[0]) * dx + (y - segment.a[1]) * dy) / (segment.length * segment.length), 0, 1);
+    const offsetX = x - (segment.a[0] + dx * t);
+    const offsetY = y - (segment.a[1] + dy * t);
+    nearestDistanceSquared = Math.min(nearestDistanceSquared, offsetX * offsetX + offsetY * offsetY);
+  }
+  return Math.sqrt(nearestDistanceSquared);
 }
 function carCollision(a, b) {
   const dx = a.position.x - b.position.x;
@@ -401,8 +412,9 @@ function carCollision(a, b) {
   const speedA = a.userData.speed;
   const speedB = b.userData.speed;
   // Keep both cars moving after contact, but remove most of their closing speed.
-  a.userData.speed = speedA * 0.35 + speedB * 0.15;
-  b.userData.speed = speedB * 0.35 + speedA * 0.15;
+  const closingSpeed = speedA - speedB;
+  a.userData.speed = Math.max(0, speedA - closingSpeed * 0.45);
+  b.userData.speed = Math.max(0, speedB + closingSpeed * 0.45);
   return true;
 }
 function formatTime(ms) {

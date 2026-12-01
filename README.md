@@ -1,72 +1,53 @@
-# Цветная дорожка — Telegram HTML5 Game
+# Telegram Mini Games
 
-Мультиплеерная игра для двух человек. Игроки создают комнату и подключаются по шестизначному коду. На каждом ходу выбирается цвет, а фишка перемещается на ближайшую плитку этого цвета; при равном расстоянии выбирается плитка впереди.
+Небольшой веб-проект с многопользовательскими мини-играми, доступными в браузере и через Telegram-бота. Сейчас доступны цветовая настольная игра на двоих и 3D-гонка до восьми участников.
 
-## Requirements
+## Возможности
 
-- Python 3.10 or newer
-- A Telegram bot token from [@BotFather](https://t.me/BotFather)
-- A public HTTPS URL registered as the game URL in @BotFather
+- Создание комнаты или подключение по коду.
+- Цветная игра: настройка поля, пошаговые ходы и продолжение после завершения раунда.
+- Гонка: комнаты на 1–8 игроков, от 1 до 5 кругов, физика движения, столкновения, восемь расцветок машин и персональный лучший результат.
+- Управление гонкой с клавиатуры (WASD или стрелки, пробел/стрелка вниз для торможения) и сенсорными кнопками на мобильных устройствах.
+- Telegram-бот открывает игру, настроенную в @BotFather.
 
-## Setup
+## Требования
+
+- Python 3.10 или новее.
+- Токен Telegram-бота от [@BotFather](https://t.me/BotFather), если нужен бот.
+- Для публикации в Telegram: публичный HTTPS URL веб-приложения, зарегистрированный для игры в @BotFather.
+
+## Локальный запуск
+
+В PowerShell из корня проекта:
 
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-In @BotFather, create the game with `/newgame`, set its HTML5 URL in the game settings, and note the short name. Set `BOT_TOKEN`, `GAME_SHORT_NAME`, and the same HTML5 URL in `GAME_URL`. The `t.me/...?...` link is a Telegram launch link, not the HTML5 URL. Never commit `.env` or expose the bot token in frontend files.
-
-## Архитектура
-
-- Render: одновременно отдаёт HTML5 игру из папки `web/` и API из `app.py`.
-- Telegram Bot: запускает зарегистрированную HTML5 Game.
-
-Игра и API находятся на одном адресе, поэтому в `web/game.js` оставлено:
-
-```js
-const API_BASE = "";
-```
-
-Отдельная публикация папки `web/` на Netlify для этой версии не требуется.
-
-## Локальный запуск
-
-Установите зависимости:
-
-```powershell
-pip install -r requirements.txt
-```
-
-В Windows запускайте backend так:
-
-```powershell
 py app.py
 ```
 
-После запуска API будет доступен по адресу `http://127.0.0.1:5000`.
+Откройте http://127.0.0.1:5000. Бэкенд Flask раздаёт интерфейс из `web/` и обслуживает API комнат. Three.js и модель трассы загружаются браузером; для их загрузки требуется подключение к сети.
 
-Команду `gunicorn app:app` не нужно запускать в Windows: Gunicorn предназначен для Linux и используется на Render.
+Для запуска Telegram-бота скопируйте `.env.example` в `.env` и задайте `BOT_TOKEN`, `GAME_SHORT_NAME` и `GAME_URL`. `GAME_SHORT_NAME` должен совпадать с коротким именем игры из @BotFather, а `GAME_URL` — с зарегистрированным публичным HTTPS URL. Затем выполните:
 
-И откройте `http://127.0.0.1:5000`.
+```powershell
+py bot.py
+```
 
-## Публикация backend на Render
+Бот и веб-приложение запускаются отдельными процессами. Не публикуйте `.env` и токен бота.
 
-1. Загрузите проект в GitHub.
-2. В Render выберите `New → Web Service` и подключите репозиторий.
-3. Render автоматически использует `render.yaml`, либо задайте вручную:
-   - Build Command: `pip install -r requirements.txt`
-   - Start Command: `gunicorn --bind 0.0.0.0:$PORT app:app`
-4. Проверьте игру по адресу Render и API по адресу `/api/health`.
-5. В BotFather укажите адрес Render как URL HTML5 игры, а в `.env` оставьте такой же адрес в `GAME_URL`.
+## Публикация на Render
 
-Для production следует заменить хранение комнат в памяти на Redis или базу данных: при перезапуске Render текущие комнаты исчезнут.
+В репозитории есть `render.yaml` для Render Web Service. Подключите репозиторий в Render: сборка выполняется командой `pip install -r requirements.txt`, запуск — `gunicorn --bind 0.0.0.0:$PORT app:app`. После публикации проверьте `/api/health`, затем зарегистрируйте полученный HTTPS URL игры в @BotFather и укажите его в `GAME_URL` окружения бота.
 
-## Project structure
+Состояние комнат хранится в памяти процесса. Оно сбрасывается при перезапуске сервера, а несколько экземпляров приложения не разделяют комнаты; для постоянного и горизонтально масштабируемого хранения потребуется общее внешнее хранилище.
 
-- `app.py` serves the game frontend.
-- `bot.py` runs the Telegram bot and sends the registered game with `sendGame`.
-- `web/` contains the game HTML, CSS, and JavaScript served by Render.
-- `.env.example` documents local secrets and settings; copy it to `.env`.
+## Структура проекта
+
+- `app.py` — Flask API, комнаты и раздача веб-клиента.
+- `bot.py` — Telegram-бот.
+- `web/index.html`, `web/styles.css`, `web/game.js` — меню и цветовая игра.
+- `web/race.js` — 3D-гонка на Three.js.
+- `web/assets/race-track.glb` — модель трассы и автомобилей.
+- `.env.example` — пример настроек секретов.
