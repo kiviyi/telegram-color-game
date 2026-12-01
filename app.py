@@ -4,6 +4,7 @@ import secrets
 import threading
 import re
 import math
+import random
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -327,8 +328,8 @@ def update_race_state(code: str):
                 completed_laps = 0
             if completed_laps > room.condition_lap:
                 room.condition_lap = completed_laps
-                room.time_of_day = room.start_time_of_day if completed_laps % 2 == 0 else ("night" if room.start_time_of_day == "day" else "day")
-                room.weather = room.start_weather if completed_laps % 2 == 0 else ("rain" if room.start_weather == "dry" else "dry")
+                room.time_of_day = random.choice(("day", "night"))
+                room.weather = random.choice(("dry", "rain"))
         room.revision += 1
         return jsonify({"room": race_room_view(room, token)})
 

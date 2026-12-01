@@ -127,11 +127,21 @@ function makeCar(config) {
      }
       group.add(part);
       if (sourceName.includes("headlamp")) {
-        const lamp = new THREE.SpotLight(0xffe7a6, 0, 22, Math.PI / 7, 0.55, 1.4);
-        lamp.position.set(-pivot.x, -pivot.y + 0.35, -pivot.z - 1.1);
-        lamp.target.position.set(-pivot.x, -pivot.y + 0.15, -pivot.z - 8);
+        const lampPosition = source.getWorldPosition(new THREE.Vector3()).sub(pivot);
+        const lamp = new THREE.SpotLight(0xffe7a6, 0, 28, Math.PI / 6, 0.45, 1.1);
+        lamp.position.copy(lampPosition);
+        lamp.target.position.set(lampPosition.x, lampPosition.y + 14, lampPosition.z - 0.2);
         group.add(lamp.target, lamp);
         group.userData.headlamps.push(lamp);
+        const materials = Array.isArray(part.material) ? part.material : [part.material];
+        materials.forEach((material) => {
+          if (material?.emissive) {
+            material.emissive.setHex(0xffe7a6);
+            material.emissiveIntensity = 0;
+            part.userData.headlampMaterials ??= [];
+            part.userData.headlampMaterials.push(material);
+          }
+        });
       }
   }
   const wheels = [];
@@ -410,7 +420,10 @@ function applyConditions(isNight, isWet) {
   sun.intensity = night ? 0.18 : 3.1;
   sun.color.setHex(night ? 0x6d83b4 : 0xffedcd);
   rain.visible = wet;
-  cars.forEach((car) => car.userData.headlamps?.forEach((lamp) => { lamp.intensity = night ? 5 : 0; }));
+  cars.forEach((car) => {
+    car.userData.headlamps?.forEach((lamp) => { lamp.intensity = night ? 18 : 0; });
+    car.traverse((part) => part.userData.headlampMaterials?.forEach((material) => { material.emissiveIntensity = night ? 2.5 : 0; }));
+  });
 }
 function carCollision(a, b) {
   const dx = a.position.x - b.position.x;
@@ -487,43 +500,26 @@ function tick(now) {
   lastTime = now;
   if (!track || !playerCar) return;
   if (active && running && raceRoom?.started && !localPlayer?.finished) {
-    if (wet) {
-      const rainAttribute = rain.geometry.getAttribute("position");
-      for (let index = 0; index < rainAttribute.count; index++) {
-        rainAttribute.array[index * 3 + 2] -= dt * 24;
-        if (rainAttribute.array[index * 3 + 2] < 0) rainAttribute.array[index * 3 + 2] = 35;
-      }
-      rainAttribute.needsUpdate = true;
-    }
-    if (wet) {
-      const rainAttribute = rain.geometry.getAttribute("position");
-      for (let index = 0; index < rainAttribute.count; index++) {
-        rainAttribute.array[index * 3 + 2] -= dt * 24;
-        if (rainAttribute.array[index * 3 + 2] < 0) rainAttribute.array[index * 3 + 2] = 35;
-      }
-      rainAttribute.needsUpdate = true;
-    }
     if (!lapStartedAt) lapStartedAt = elapsed;
     elapsed += dt * 1000;
     const accelerating = controls.accelerate ? 1 : 0;
     const braking = controls.brake ? 1 : 0;
     const car = playerCar.userData;
-    car.speed += (accelerating * 13 - braking * 23 - (accelerating || braking ? 0 : 3.4)) * dt;
+    const grip = wet ? 0.48 : 1;
+    car.speed += (accelerating * 13 - braking * (wet ? 11 : 23) - (accelerating || braking ? 0 : wet ? 1.9 : 3.4)) * dt;
     car.speed = THREE.MathUtils.clamp(car.speed, 0, 23);
     const steering = Number(controls.right) - Number(controls.left);
     car.steering = THREE.MathUtils.damp(car.steering, steering, 9, dt);
     const previousRouteDistance = routeDistance;
-    const steeringGrip = Math.min(1, car.speed / 4);
-    heading = normalizeAngle(heading - car.steering * steeringGrip * (1.25 + car.speed * 0.05) * dt);
+    const steeringGrip = Math.min(1, car.speed / 4) * grip;
+    const yawInput = -car.steering * steeringGrip * (1.25 + car.speed * 0.05) * dt;
+    heading = normalizeAngle(heading + yawInput - car.lateralSpeed * 0.018 * dt);
     const movement = car.speed * dt;
-    if (wet) {
-      car.lateralSpeed = THREE.MathUtils.damp(car.lateralSpeed, car.steering * car.speed * 0.055, 2.4, dt);
-      playerCar.position.x += -Math.sin(heading) * car.lateralSpeed * dt;
-      playerCar.position.y += Math.cos(heading) * car.lateralSpeed * dt;
-      heading = normalizeAngle(heading - car.steering * car.speed * 0.012 * dt);
-    }
-    playerCar.position.x += Math.cos(heading) * movement;
-    playerCar.position.y += Math.sin(heading) * movement;
+    const lateralAcceleration = -Math.sin(heading) * car.steering * car.speed * (wet ? 0.9 : 0.28);
+    car.lateralSpeed += lateralAcceleration * dt;
+    car.lateralSpeed *= Math.exp(-(wet ? 0.7 : 3.8) * grip * dt);
+    playerCar.position.x += Math.cos(heading) * movement - Math.sin(heading) * car.lateralSpeed * dt;
+    playerCar.position.y += Math.sin(heading) * movement + Math.cos(heading) * car.lateralSpeed * dt;
     const nearest = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
     let projectedDistance = nearest.routeDistance
       + Math.round((routeDistance - nearest.routeDistance) / routeMetrics.length) * routeMetrics.length;
@@ -538,7 +534,7 @@ function tick(now) {
     const roadExcess = Math.max(0, Math.abs(lateralOffset) - 5.8);
     if (roadExcess > 0) car.speed *= Math.exp(-dt * Math.min(1.2, roadExcess * 0.12));
     if (roadExcess > 0) {
-      const correction = Math.min(roadExcess * 0.08, car.speed * dt * 0.18);
+      const correction = Math.min(roadExcess * (wet ? 0.035 : 0.08), car.speed * dt * (wet ? 0.07 : 0.18));
       playerCar.position.x += Math.sign(lateralOffset) * point.dy * correction;
       playerCar.position.y -= Math.sign(lateralOffset) * point.dx * correction;
     }
