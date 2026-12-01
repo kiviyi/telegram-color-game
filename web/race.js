@@ -44,11 +44,11 @@ let speed = 0;
 let heading = 0;
 let lap = 1;
 let routeDistance = 0;
-let lateralOffset = 0;
+let startGateArmed = false;
+let previousStartGateSide = 0;
 let lastTime = 0;
 let frame = 0;
 const controls = { left: false, right: false, accelerate: false, brake: false };
-let lateralSpeed = 0;
 const route = [[-31,-40],[-15,-40],[5,-40],[28,-40],[45,-38],[55,-30],[59,-20],[55,-9],[46,-3],[38,1],[34,9],[36,16],[43,21],[53,25],[60,33],[60,43],[53,50],[42,53],[30,52],[21,47],[14,39],[8,31],[-1,29],[-12,33],[-21,43],[-31,50],[-43,51],[-53,45],[-59,36],[-59,25],[-53,16],[-43,10],[-35,4],[-33,-4],[-38,-11],[-47,-16],[-57,-23],[-61,-32],[-57,-39],[-48,-40]];
 const routeMetrics = (() => {
   const segments = [];
@@ -186,15 +186,17 @@ function resetRace(startImmediately = false) {
   heading = Math.atan2(route[1][1] - route[0][1], route[1][0] - route[0][0]);
   lap = 1;
   routeDistance = 0;
-  lateralOffset = ((localPlayer?.number || 1) - 1) * 2.4;
-  lateralSpeed = 0;
+  const startOffset = ((localPlayer?.number || 1) - 1) * 2.4;
+  startGateArmed = false;
   elapsed = 0;
   running = startImmediately;
   raceFinished = false;
   localFinishSent = false;
   message.hidden = true;
   message.textContent = "";
-  playerCar.position.set(route[0][0], route[0][1] + lateralOffset, 0.7);
+  playerCar.position.set(route[0][0] - Math.sin(heading) * startOffset, route[0][1] + Math.cos(heading) * startOffset, 0.7);
+  previousStartGateSide = (playerCar.position.x - route[0][0]) * Math.cos(heading)
+    + (playerCar.position.y - route[0][1]) * Math.sin(heading);
   playerCar.rotation.set(0, 0, heading - Math.PI / 2);
   playerCar.userData.speed = 0;
   playerCar.userData.lateralSpeed = 0;
@@ -337,24 +339,6 @@ function routePoint(distance) {
   const dy = (segment.b[1] - segment.a[1]) / segment.length;
   return { x, y, dx, dy, angle: Math.atan2(dy, dx) };
 }
-function resolveTrackCollision(distance, offset) {
-  if (Math.abs(offset) <= 6.7) return offset;
-  const samples = [-carDimensions.halfLength, 0, carDimensions.halfLength];
-  let corrected = offset;
-  for (const sample of samples) {
-    const p = routePoint(distance + sample);
-    const q = routePoint(distance + sample + 0.75);
-    const tangentX = q.x - p.x;
-    const tangentY = q.y - p.y;
-    const length = Math.hypot(tangentX, tangentY) || 1;
-    const nx = -tangentY / length;
-    const ny = tangentX / length;
-    const x = p.x + nx * corrected;
-    const y = p.y + ny * corrected;
-    if (distanceFromRoute(x, y) > 7.0) corrected = THREE.MathUtils.clamp(corrected, -6.7, 6.7);
-  }
-  return corrected;
-}
 function nearestRoutePoint(x, y) {
   let nearest = { distance: Infinity, routeDistance: 0 };
   for (const segment of routeMetrics.segments) {
@@ -367,18 +351,6 @@ function nearestRoutePoint(x, y) {
     if (distance < nearest.distance) nearest = { distance, routeDistance: segment.start + segment.length * t };
   }
   return nearest;
-}
-function distanceFromRoute(x, y) {
-  let nearestDistanceSquared = Infinity;
-  for (const segment of routeMetrics.segments) {
-    const dx = segment.b[0] - segment.a[0];
-    const dy = segment.b[1] - segment.a[1];
-    const t = THREE.MathUtils.clamp(((x - segment.a[0]) * dx + (y - segment.a[1]) * dy) / (segment.length * segment.length), 0, 1);
-    const offsetX = x - (segment.a[0] + dx * t);
-    const offsetY = y - (segment.a[1] + dy * t);
-    nearestDistanceSquared = Math.min(nearestDistanceSquared, offsetX * offsetX + offsetY * offsetY);
-  }
-  return Math.sqrt(nearestDistanceSquared);
 }
 function carCollision(a, b) {
   const dx = a.position.x - b.position.x;
@@ -462,56 +434,54 @@ function tick(now) {
     car.speed = THREE.MathUtils.clamp(car.speed, 0, 23);
     const steering = Number(controls.right) - Number(controls.left);
     car.steering = THREE.MathUtils.damp(car.steering, steering, 9, dt);
-    car.heading = heading;
-     const previousRouteDistance = routeDistance;
-     routeDistance = Math.max(0, routeDistance + car.speed * dt);
-    lateralSpeed += car.steering * Math.abs(car.speed) * 0.2 * dt;
-    lateralSpeed *= Math.exp(-dt * (controls.brake ? 2.0 : 0.75));
-    lateralOffset += lateralSpeed * dt;
+    const previousRouteDistance = routeDistance;
+    const steeringGrip = Math.min(1, car.speed / 4);
+    heading = normalizeAngle(heading - car.steering * steeringGrip * (0.75 + car.speed * 0.035) * dt);
+    const movement = car.speed * dt;
+    playerCar.position.x += Math.cos(heading) * movement;
+    playerCar.position.y += Math.sin(heading) * movement;
+    const nearest = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
+    let projectedDistance = nearest.routeDistance
+      + Math.round((routeDistance - nearest.routeDistance) / routeMetrics.length) * routeMetrics.length;
+    if (nearest.distance <= 7 && projectedDistance >= routeDistance - 1 && projectedDistance <= routeDistance + movement * 1.5) {
+      routeDistance = Math.max(routeDistance, projectedDistance);
+    }
     const point = routePoint(routeDistance);
-    let headingError = normalizeAngle(car.heading - point.angle);
-    headingError += car.steering * (0.65 + Math.abs(car.speed) / 17) * dt;
-    headingError *= Math.exp(-dt * (0.55 + Math.abs(car.speed) * 0.045));
-    heading = point.angle + headingError;
+    const offsetX = playerCar.position.x - point.x;
+    const offsetY = playerCar.position.y - point.y;
+    const lateralOffset = offsetX * -point.dy + offsetY * point.dx;
+    if (Math.abs(lateralOffset) > 5.8) car.speed *= Math.exp(-dt * (Math.abs(lateralOffset) > 8 ? 5 : 2.2));
+    if (Math.abs(lateralOffset) > 10) {
+      const correction = THREE.MathUtils.clamp(lateralOffset - Math.sign(lateralOffset) * 8, -2, 2);
+      playerCar.position.x += point.dy * correction;
+      playerCar.position.y -= point.dx * correction;
+    }
     car.heading = heading;
-    const roadX = -point.dy, roadY = point.dx;
-    playerCar.position.set(point.x + roadX * lateralOffset, point.y + roadY * lateralOffset, 0.7);
-    playerCar.rotation.z = point.angle + headingError - Math.PI / 2;
-    const correctedOffset = resolveTrackCollision(routeDistance, lateralOffset);
-    if (correctedOffset !== lateralOffset) {
-      lateralOffset = correctedOffset;
-      lateralSpeed *= -0.22;
-      car.speed *= Math.exp(-dt * 2.8);
-    }
-    if (Math.abs(lateralOffset) > 6.6) {
-      lateralOffset = Math.sign(lateralOffset) * 6.6;
-      lateralSpeed *= -0.22;
-      car.speed *= Math.exp(-dt * 2.8);
-    }
-    car.lateralSpeed = lateralSpeed;
-    speed = Math.max(0, Math.abs(car.speed) - Math.abs(lateralSpeed) * 0.2);
+    playerCar.position.z = 0.7;
+    playerCar.rotation.z = heading - Math.PI / 2;
+    speed = car.speed;
     playerCar.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.speed * dt / 0.4; });
     playerCar.userData.steeredWheels.forEach((pivot) => { pivot.rotation.z = -car.steering * 0.38; });
 
-     // A lap is completed only when forward progress crosses the actual start
-     // line. This avoids false laps caused by touching an intermediate segment.
-     const previousLap = Math.floor(previousRouteDistance / routeMetrics.length);
-     const currentLap = Math.floor(routeDistance / routeMetrics.length);
-     if (currentLap > previousLap) {
-       lap = currentLap + 1;
-       if (currentLap >= raceLaps) finishRace();
-     }
+    const startX = route[0][0], startY = route[0][1];
+    const startTangent = routePoint(0);
+    const gateSide = (playerCar.position.x - startX) * startTangent.dx
+      + (playerCar.position.y - startY) * startTangent.dy;
+    const gateOffset = (playerCar.position.x - startX) * -startTangent.dy
+      + (playerCar.position.y - startY) * startTangent.dx;
+    if (gateSide > 5 && routeDistance > 8) startGateArmed = true;
+    if (startGateArmed && previousStartGateSide < 0 && gateSide >= 0 && Math.abs(gateOffset) <= 6.5) {
+      lap += 1;
+      startGateArmed = false;
+      if (lap > raceLaps) finishRace();
+    }
+    previousStartGateSide = gateSide;
 
     cars.forEach((car) => {
       if (car === playerCar) return;
        car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
        if (carCollision(playerCar, car)) {
-         const resolved = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
-         routeDistance = Math.max(0, resolved.routeDistance + Math.round((routeDistance - resolved.routeDistance) / routeMetrics.length) * routeMetrics.length);
-         const pointAfterCollision = routePoint(routeDistance);
-         lateralOffset = (playerCar.position.x - pointAfterCollision.x) * (-pointAfterCollision.dy)
-           + (playerCar.position.y - pointAfterCollision.y) * pointAfterCollision.dx;
-         lateralSpeed = 0;
+          routeDistance = Math.max(previousRouteDistance, routeDistance - movement * 0.5);
        }
     });
     localPlayer.position = routeDistance;
