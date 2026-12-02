@@ -315,13 +315,17 @@ function updateRaceRoom(room, token) {
       const stamp = performance.now();
       const sequence = Number(remote.stateSequence ?? -1);
       if (!snapshot || sequence > snapshot.sequence) {
-        const age = snapshot ? Math.max(0.001, (stamp - snapshot.time) / 1000) : 0;
-        const measuredSpeed = snapshot ? Math.hypot(remote.x - snapshot.x, remote.y - snapshot.y) / age : Math.abs(remote.speed);
-        remoteStateQueue.set(remote.number, {
+        const samples = snapshot?.samples || [];
+        const previous = samples[samples.length - 1];
+        const age = previous ? Math.max(0.001, (stamp - previous.time) / 1000) : 0;
+        const measuredSpeed = previous ? Math.hypot(remote.x - previous.x, remote.y - previous.y) / age : Math.abs(remote.speed);
+        samples.push({
           x: remote.x, y: remote.y, heading: remote.heading,
-          speed: Math.sign(remote.speed || 1) * Math.min(26, measuredSpeed), steering: remote.steering || 0,
-          sequence, time: stamp,
+          speed: Math.sign(remote.speed || 1) * Math.min(26, measuredSpeed),
+          steering: remote.steering || 0, sequence, time: stamp,
         });
+        if (samples.length > 12) samples.splice(0, samples.length - 12);
+        remoteStateQueue.set(remote.number, { sequence, samples });
       }
       car.visible = true;
       car.userData.speed = remote.speed;
@@ -482,14 +486,15 @@ function carCollision(a, b) {
       collisionNormal = axis.clone().multiplyScalar(signedDistance < 0 ? -1 : 1);
     }
   }
-  // Only the local car is authoritative on this client. Keep the remote
-  // snapshot untouched so network interpolation never has to undo collision
-  // corrections made by the other player's renderer.
-  const correction = Math.min(smallestOverlap + 0.002, 0.35);
+  const correction = Math.min(smallestOverlap * 0.5 + 0.002, 0.35);
   a.position.addScaledVector(collisionNormal, correction);
-  const normalSpeed = a.userData.speed * (Math.cos(a.userData.heading || 0) * collisionNormal.x + Math.sin(a.userData.heading || 0) * collisionNormal.y);
-  if (normalSpeed < 0) a.userData.speed -= normalSpeed * 1.35;
-  a.userData.speed *= 0.94;
+  b.position.addScaledVector(collisionNormal, -correction);
+  const velocityAX = Math.cos(a.userData.heading || 0) * a.userData.speed;
+  const velocityAY = Math.sin(a.userData.heading || 0) * a.userData.speed;
+  const velocityBX = Math.cos(b.userData.heading || 0) * b.userData.speed;
+  const velocityBY = Math.sin(b.userData.heading || 0) * b.userData.speed;
+  const closingSpeed = (velocityAX - velocityBX) * collisionNormal.x + (velocityAY - velocityBY) * collisionNormal.y;
+  if (closingSpeed < 0) a.userData.speed *= 0.45;
   a.visible = true;
   return true;
 }
@@ -629,19 +634,27 @@ function tick(now) {
 
     cars.forEach((car) => {
       if (car === playerCar) return;
-       const snapshot = remoteStateQueue.get(car.userData.playerNumber);
-       if (snapshot) {
-         const extrapolation = THREE.MathUtils.clamp((now - snapshot.time) / 1000, 0, 0.06);
-         const targetX = snapshot.x + Math.cos(snapshot.heading) * snapshot.speed * extrapolation;
-         const targetY = snapshot.y + Math.sin(snapshot.heading) * snapshot.speed * extrapolation;
-         const targetHeading = snapshot.heading;
+       const network = remoteStateQueue.get(car.userData.playerNumber);
+       const samples = network?.samples || [];
+       const renderAt = now - 85;
+       while (samples.length > 2 && samples[1].time < renderAt) samples.shift();
+       const first = samples[0];
+       const second = samples[1];
+       if (first) {
+         const t = second ? THREE.MathUtils.clamp((renderAt - first.time) / Math.max(1, second.time - first.time), 0, 1) : 1;
+         const extrapolation = second ? 0 : THREE.MathUtils.clamp((renderAt - first.time) / 1000, 0, 0.1);
+         const targetX = second ? THREE.MathUtils.lerp(first.x, second.x, t) : first.x + Math.cos(first.heading) * first.speed * extrapolation;
+         const targetY = second ? THREE.MathUtils.lerp(first.y, second.y, t) : first.y + Math.sin(first.heading) * first.speed * extrapolation;
+         const targetHeading = second ? normalizeAngle(first.heading + normalizeAngle(second.heading - first.heading) * t) : first.heading;
+         const targetSpeed = second ? THREE.MathUtils.lerp(first.speed, second.speed, t) : first.speed;
+         car.userData.speed = targetSpeed;
          if (!car.userData.networkInitialized) {
            car.position.set(targetX, targetY, 0.7);
            car.userData.renderHeading = targetHeading;
            car.userData.networkInitialized = true;
          } else {
            const error = Math.hypot(targetX - car.position.x, targetY - car.position.y);
-           const blend = error > 3 ? 1 : 1 - Math.exp(-dt * 30);
+           const blend = error > 8 ? 0.35 : 1 - Math.exp(-dt * 24);
            car.position.x += (targetX - car.position.x) * blend;
            car.position.y += (targetY - car.position.y) * blend;
            car.userData.renderHeading = normalizeAngle(car.userData.renderHeading + normalizeAngle(targetHeading - car.userData.renderHeading) * (1 - Math.exp(-dt * 28)));
