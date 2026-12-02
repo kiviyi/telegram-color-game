@@ -85,6 +85,22 @@ def nearest_race_route_distance(x: float, y: float) -> tuple[float, float]:
     return best_distance, best_route_distance
 
 
+def race_start_pose(number: int) -> tuple[float, float, float]:
+    start = RACE_ROUTE[0]
+    following = RACE_ROUTE[1]
+    heading = math.atan2(following[1] - start[1], following[0] - start[0])
+    offset = (max(1, number) - 1) * 2.4
+    return (
+        start[0] - math.sin(heading) * offset,
+        start[1] + math.cos(heading) * offset,
+        heading,
+    )
+
+
+def place_race_player(player: "RacePlayer", number: int) -> None:
+    player.x, player.y, player.heading = race_start_pose(number)
+
+
 @dataclass
 class Player:
     token: str
@@ -318,7 +334,9 @@ def create_race():
             code = make_code()
         token = secrets.token_urlsafe(16)
         room = RaceRoom(code=code, max_players=max_players, laps=laps, time_of_day=time_of_day, weather=weather, changing_conditions=changing_conditions, start_time_of_day=time_of_day, start_weather=weather)
-        room.players.append(RacePlayer(token=token))
+        player = RacePlayer(token=token)
+        place_race_player(player, 1)
+        room.players.append(player)
         room.started = max_players == 1
         races[code] = room
         return jsonify({"room": race_room_view(room, token), "playerToken": token}), 201
@@ -333,7 +351,9 @@ def join_race(code: str):
         if room.closed or room.started or len(room.players) >= room.max_players:
             return jsonify({"error": "Гонка уже началась или комната заполнена"}), 409
         token = secrets.token_urlsafe(16)
-        room.players.append(RacePlayer(token=token))
+        player = RacePlayer(token=token)
+        place_race_player(player, len(room.players) + 1)
+        room.players.append(player)
         if len(room.players) == room.max_players:
             room.started = True
         room.revision += 1
@@ -460,11 +480,9 @@ def ready_race(code: str):
         if all(current.ready for current in room.players):
             room.round_number += 1
             room.started = True
-            for current in room.players:
+            for index, current in enumerate(room.players, start=1):
                 current.position = 0.0
-                current.x = 0.0
-                current.y = 0.0
-                current.heading = 0.0
+                place_race_player(current, index)
                 current.speed = 0.0
                 current.steering = 0.0
                 current.finished = False

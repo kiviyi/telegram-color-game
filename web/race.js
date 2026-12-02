@@ -194,12 +194,12 @@ new GLTFLoader().load("/assets/race-track.glb?v=car-models-5", (gltf) => {
   track.updateMatrixWorld(true);
   track.traverse((object) => {
     if (!object.isMesh) return;
-    const name = `${object.name} ${object.geometry?.name || ""}`.toLowerCase();
+    const name = `${object.name} ${object.geometry?.name || ""}`.toLowerCase().replace(/[_-]+/g, " ");
     if (name.includes("wide sculpted asphalt circuit")) object.position.y -= 0.08;
     if (name.includes("inner painted edge") || name.includes("outer painted edge")) object.position.y += 0.04;
     object.renderOrder = name.includes("painted edge") ? 2 : 1;
     // The road and painted markings are driveable surfaces, not obstacles.
-    if (/racer|wide sculpted asphalt|race grounds|infield lawn|painted edge|starting grid|start finish line/.test(name)) return;
+    if (/racer|wide sculpted asphalt|race grounds|infield lawn|painted edge|apex kerb|starting grid|start finish line/.test(name)) return;
     object.geometry.computeBoundingBox();
     const bounds = new THREE.Box3().setFromObject(object);
     if (bounds.isEmpty() || bounds.max.z < -0.25 || bounds.min.z > 12) return;
