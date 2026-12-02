@@ -304,7 +304,7 @@ function startRacePolling() {
       window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
     } catch { /* transient network errors are retried on the next poll */ }
     finally { racePollInFlight = false; }
-  }, 180);
+  }, 50);
 }
 async function continueRace() {
   if (!raceRoom || !raceToken) return;

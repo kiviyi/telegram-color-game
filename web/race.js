@@ -468,15 +468,14 @@ function carCollision(a, b) {
       collisionNormal = axis.clone().multiplyScalar(signedDistance < 0 ? -1 : 1);
     }
   }
-  const separation = smallestOverlap * 0.5 + 0.001;
-  a.position.addScaledVector(collisionNormal, separation);
-  b.position.addScaledVector(collisionNormal, -separation);
+  // The remote car is only a network snapshot on this client. Move only our
+  // own car; moving both creates a one-sided visual correction that can make
+  // the opponent jump off-screen until its next network update.
+  const correction = Math.min(smallestOverlap * 0.25, 0.18);
+  a.position.addScaledVector(collisionNormal, correction + 0.001);
   const speedA = a.userData.speed;
-  const speedB = b.userData.speed;
-  // Keep both cars moving after contact, but remove most of their closing speed.
-  const closingSpeed = speedA - speedB;
-  a.userData.speed = Math.max(0, speedA - closingSpeed * 0.45);
-  b.userData.speed = Math.max(0, speedB + closingSpeed * 0.45);
+  // Slow the local car on contact without mutating the remote snapshot.
+  a.userData.speed = Math.max(0, speedA * 0.72);
   return true;
 }
 function resolveMapCollisions(car) {
@@ -609,14 +608,14 @@ function tick(now) {
 
     cars.forEach((car) => {
       if (car === playerCar) return;
-       const age = Math.min(0.22, Math.max(0, (now - (car.userData.networkUpdatedAt || now)) / 1000));
+       const age = Math.min(0.12, Math.max(0, (now - (car.userData.networkUpdatedAt || now)) / 1000));
        const networkHeading = car.userData.networkHeading ?? car.userData.heading ?? 0;
        const targetX = (car.userData.networkX ?? car.position.x) + Math.cos(networkHeading) * car.userData.speed * age;
        const targetY = (car.userData.networkY ?? car.position.y) + Math.sin(networkHeading) * car.userData.speed * age;
-       car.position.x = THREE.MathUtils.damp(car.position.x, targetX, 12, dt);
-       car.position.y = THREE.MathUtils.damp(car.position.y, targetY, 12, dt);
+       car.position.x = THREE.MathUtils.damp(car.position.x, targetX, 24, dt);
+       car.position.y = THREE.MathUtils.damp(car.position.y, targetY, 24, dt);
        const renderHeading = car.userData.renderHeading ?? networkHeading;
-       car.userData.renderHeading = normalizeAngle(renderHeading + normalizeAngle(networkHeading - renderHeading) * (1 - Math.exp(-dt * 12)));
+       car.userData.renderHeading = normalizeAngle(renderHeading + normalizeAngle(networkHeading - renderHeading) * (1 - Math.exp(-dt * 24)));
        car.rotation.z = car.userData.renderHeading - Math.PI / 2;
        car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
        if (carCollision(playerCar, car)) {
@@ -628,19 +627,22 @@ function tick(now) {
     localPlayer.y = playerCar.position.y;
     localPlayer.heading = heading;
     localPlayer.speed = car.speed;
-    if (raceRoom && raceToken && !statePostInFlight && now - lastStateSent > 150) {
+    if (raceRoom && raceToken && !statePostInFlight && now - lastStateSent > 50) {
       lastStateSent = now;
       statePostInFlight = true;
       const completedLaps = Math.max(0, lap - 1);
       const payload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering, completedLaps, crossedLap: completedLaps > (raceRoom.conditionLap || 0) };
       fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+        .then((response) => {
+          if (!response.ok) console.warn("Race state update rejected", response.status);
+        })
         .catch(() => {})
         .finally(() => { statePostInFlight = false; });
     }
     updateHud();
   }
 
-  if (raceFinished && raceRoom && raceToken && !localFinishSent && !statePostInFlight && now - lastStateSent > 150) {
+  if (raceFinished && raceRoom && raceToken && !localFinishSent && !statePostInFlight && now - lastStateSent > 50) {
     lastStateSent = now;
     statePostInFlight = true;
     const bestLap = lapTimes.length ? Math.min(...lapTimes) : elapsed;
