@@ -16,11 +16,7 @@ let readyRequestPending = false;
 let raceRoom = null;
 let raceToken = null;
 let racePollTimer = null;
-let racePollInFlight = 0;
-let raceEventSource = null;
-let raceTicketTimer = null;
 let racePollingGeneration = 0;
-let raceLastEventAt = 0;
 let raceModulePromise = null;
 let raceConditionLap = 0;
 let shooterRoom = null;
@@ -66,7 +62,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=race-state-snapshot-10").catch((error) => {
+    raceModulePromise = import("/race.js?v=race-http-sync-11").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -132,10 +128,6 @@ document.addEventListener("click", (event) => {
 window.addEventListener("race:closed", () => {
   racePollingGeneration++;
   clearInterval(racePollTimer);
-  clearTimeout(raceTicketTimer);
-  raceTicketTimer = null;
-  raceEventSource?.close();
-  raceEventSource = null;
   window.dispatchEvent(new Event("race:leave"));
   raceRoom = null;
   raceToken = null;
@@ -298,18 +290,15 @@ async function enterRaceRoom(data) {
 function startRacePolling() {
   const generation = ++racePollingGeneration;
   clearInterval(racePollTimer);
-  clearTimeout(raceTicketTimer);
-  raceTicketTimer = null;
-  raceEventSource?.close();
-  raceEventSource = null;
   if (!raceRoom || !raceToken) return;
   const code = encodeURIComponent(raceRoom.code);
   const sessionToken = raceToken;
-  raceLastEventAt = performance.now();
-  racePollTimer = setInterval(async () => {
-    const streamUnavailable = !window.EventSource || !raceEventSource || raceEventSource.readyState !== 1;
-    if (generation !== racePollingGeneration || !raceRoom || raceToken !== sessionToken || encodeURIComponent(raceRoom.code) !== code || racePollInFlight || (!streamUnavailable && performance.now() - raceLastEventAt < 6500)) return;
-    racePollInFlight++;
+  let inFlight = false;
+  // Short HTTP requests keep waiting/finished clients synchronized too. An
+  // open SSE connection or heartbeat must never suppress room snapshots.
+  const poll = async () => {
+    if (generation !== racePollingGeneration || !raceRoom || raceToken !== sessionToken || encodeURIComponent(raceRoom.code) !== code || inFlight) return;
+    inFlight = true;
     try {
       const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(2000) : undefined;
       const response = await fetch(api(`/api/races/${code}/snapshot`), {
@@ -319,66 +308,17 @@ function startRacePolling() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ playerToken: sessionToken }),
       });
+      const data = response.ok ? await response.json() : null;
       if (generation !== racePollingGeneration || raceToken !== sessionToken || encodeURIComponent(raceRoom?.code) !== code) return;
       if (response.status === 403 || response.status === 404) window.dispatchEvent(new Event("race:closed"));
       else if (response.ok) window.dispatchEvent(new CustomEvent("race:session-snapshot", {
-        detail: { room: (await response.json()).room, token: sessionToken, code: raceRoom.code },
+        detail: { room: data.room, token: sessionToken, code: raceRoom.code },
       }));
-    } catch { /* Retry on the next fallback poll. */ }
-    finally { racePollInFlight--; }
-  }, 250);
-  if (!window.EventSource) return;
-  connectRaceEventStream(code, sessionToken, generation);
-}
-function connectRaceEventStream(code, sessionToken, generation) {
-  fetch(api(`/api/races/${code}/events-ticket`), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ playerToken: sessionToken }),
-  }).then(async (response) => {
-    if (!response.ok) throw new Error(`Race event ticket request failed: ${response.status}`);
-    const { ticket } = await response.json();
-    if (generation !== racePollingGeneration || raceToken !== sessionToken || !ticket) return;
-    const eventSource = new EventSource(api(`/api/races/${code}/events?ticket=${encodeURIComponent(ticket)}&after=${Number(raceRoom.revision || 0)}`));
-    raceEventSource = eventSource;
-    clearTimeout(raceTicketTimer);
-    raceTicketTimer = setTimeout(() => {
-      if (generation !== racePollingGeneration || raceEventSource !== eventSource) return;
-      eventSource.close();
-      raceEventSource = null;
-      connectRaceEventStream(code, sessionToken, generation);
-    }, 240000);
-    eventSource.onopen = () => { if (generation === racePollingGeneration) raceLastEventAt = performance.now(); };
-    eventSource.addEventListener("heartbeat", () => { if (generation === racePollingGeneration) raceLastEventAt = performance.now(); });
-    eventSource.onmessage = (event) => {
-      try {
-        const nextRoom = JSON.parse(event.data).room;
-        if (generation !== racePollingGeneration || raceEventSource !== eventSource || raceToken !== sessionToken) return;
-        raceLastEventAt = performance.now();
-        if (!nextRoom || nextRoom.code !== raceRoom?.code || Number(nextRoom.revision || 0) <= Number(raceRoom.revision || 0)) return;
-        raceRoom = nextRoom;
-        if (raceRoom.conditionLap > raceConditionLap) {
-          raceConditionLap = raceRoom.conditionLap;
-          window.dispatchEvent(new CustomEvent("race:conditions-changed", { detail: raceRoom }));
-        }
-        window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
-      } catch { /* malformed event; EventSource continues with the next one */ }
-    };
-    eventSource.addEventListener("closed", () => {
-      if (generation === racePollingGeneration && raceEventSource === eventSource) window.dispatchEvent(new Event("race:closed"));
-    });
-    eventSource.onerror = () => {
-      if (generation !== racePollingGeneration || raceEventSource !== eventSource || eventSource.readyState !== 2) return;
-      eventSource.close();
-      raceEventSource = null;
-      clearTimeout(raceTicketTimer);
-      raceTicketTimer = setTimeout(() => connectRaceEventStream(code, sessionToken, generation), 1500);
-    };
-  }).catch(() => {
-    if (generation !== racePollingGeneration || raceToken !== sessionToken) return;
-    clearTimeout(raceTicketTimer);
-    raceTicketTimer = setTimeout(() => connectRaceEventStream(code, sessionToken, generation), 1500);
-  });
+    } catch { /* A failed request is retried on the next poll. */ }
+    finally { inFlight = false; }
+  };
+  racePollTimer = setInterval(poll, 250);
+  poll();
 }
 window.addEventListener("race:session-snapshot", (event) => {
   const { room: nextRoom, token, code } = event.detail || {};
@@ -408,11 +348,7 @@ async function leaveRaceRoom() {
     ? sendRace(`/api/races/${encodeURIComponent(current.code)}/leave`, "POST", { playerToken: currentToken }, () => {})
     : Promise.resolve();
   clearInterval(racePollTimer);
-  clearTimeout(raceTicketTimer);
-  raceTicketTimer = null;
   racePollingGeneration++;
-  raceEventSource?.close();
-  raceEventSource = null;
   window.dispatchEvent(new Event("race:leave"));
   window.dispatchEvent(new Event("race:closed"));
   await leaveRequest;
