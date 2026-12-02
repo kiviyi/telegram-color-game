@@ -31,6 +31,21 @@ def main():
         app.race_event_tickets.clear()
 
     creator = app.app.test_client()
+    # Default room creation must leave a place for a second browser/client.
+    default_created = creator.post("/api/races", json={}).get_json()
+    default_code = default_created["room"]["code"]
+    assert default_created["room"]["maxPlayers"] == 2
+    assert default_created["room"]["started"] is False
+    guest = app.app.test_client()
+    default_join = guest.post(f"/api/races/{default_code}/join", json={})
+    assert default_join.status_code == 200, default_join.get_json()
+    assert default_join.get_json()["room"]["started"] is True
+    assert len(default_join.get_json()["room"]["players"]) == 2
+    solo = creator.post("/api/races", json={"maxPlayers": 1}).get_json()
+    solo_join = guest.post(f"/api/races/{solo['room']['code']}/join", json={})
+    assert solo_join.status_code == 409
+    assert "одиночный" in solo_join.get_json()["error"]
+
     created = creator.post("/api/races", json={"maxPlayers": 2, "laps": 1}).get_json()
     code = created["room"]["code"]
     first_token = created["playerToken"]

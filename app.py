@@ -316,7 +316,7 @@ def health():
 def create_race():
     payload = request.get_json(silent=True) or {}
     try:
-        max_players = int(payload.get("maxPlayers", 1))
+        max_players = int(payload.get("maxPlayers", 2))
         laps = int(payload.get("laps", 3))
     except (TypeError, ValueError):
         return jsonify({"error": "Некорректные настройки гонки"}), 400
@@ -353,6 +353,8 @@ def join_race(code: str):
         room = races.get(code)
         if room is None:
             return jsonify({"error": "Гоночная комната не найдена"}), 404
+        if room.max_players == 1:
+            return jsonify({"error": "Это одиночный заезд. Для игры вместе создайте комнату на 2 или больше участников."}), 409
         if room.closed or room.started or len(room.players) >= room.max_players:
             return jsonify({"error": "Гонка уже началась или комната заполнена"}), 409
         token = secrets.token_urlsafe(16)
