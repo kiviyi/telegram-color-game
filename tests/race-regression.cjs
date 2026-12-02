@@ -21,6 +21,8 @@ for (const speed of [-5,0,23]) {
   for(let i=0;i<120;i++) {
     b.position.x=a.position.x+1;
     b.position.y=a.position.y;
+    a.visible = i % 2 === 0;
+    b.visible = i % 3 === 0;
     assert.equal(context.carCollision(a,b),true,'forced overlap should produce contact');
     for(const car of [a,b]) {
       assert.equal(car.position.z,.7,'collision corrupted model height');
@@ -30,13 +32,24 @@ for (const speed of [-5,0,23]) {
     assert.ok(Math.abs(a.userData.speed)<=Math.abs(speed),'collision added energy');
   }
 }
+{
+  const player={position:new V3(0,0,.7),userData:{heading:0,speed:12},visible:false};
+  const opponent={position:new V3(1,0,.7),userData:{heading:0,speed:8},visible:false};
+  assert.equal(context.carCollision(opponent,player),true);
+  assert.equal(player.visible,true,'player became invisible after collision');
+  assert.equal(opponent.visible,true,'opponent became invisible after collision');
+}
 // Execute the actual networkTarget() calculation with synthetic WAN arrivals.
 const begin=source.indexOf('function networkTarget(');
 const end=source.indexOf('\nfunction resolveMapCollisions',begin);
-const helpers = new Function('THREE', `${source.slice(begin,end)}; return {networkTarget, remotePositionStep, synchronizeStateSequence};`)(
-  {MathUtils:{clamp:(v,a,b)=>Math.max(a,Math.min(b,v))}},
+const helpers = new Function('THREE', 'remoteInterpolationDelay', `${source.slice(source.indexOf('function normalizeAngle('),end)}; return {networkTarget, remotePositionStep, remoteRenderTarget, synchronizeStateSequence};`)(
+  {MathUtils:{
+    clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),
+    lerp:(a,b,t)=>a+(b-a)*t,
+  }},
+  90,
 );
-const {networkTarget, remotePositionStep, synchronizeStateSequence} = helpers;
+const {networkTarget, remotePositionStep, remoteRenderTarget, synchronizeStateSequence} = helpers;
 assert.equal(synchronizeStateSequence(0, 4721), 4721, 'reloaded clients must resume above the server sequence');
 assert.equal(synchronizeStateSequence(5000, 4721), 5000, 'late room snapshots must not roll sequence backwards');
   for(const delay of [40,100,200,250]) {
@@ -70,6 +83,28 @@ assert.equal(synchronizeStateSequence(5000, 4721), 5000, 'late room snapshots mu
   assert.ok(firstMotion<2*delay+90,`end-to-end motion delay ${firstMotion}ms`);
   assert.ok(maxStep<=.42,`render jump ${maxStep}`);
   console.log(`WAN RTT=${2*delay}ms + jitter/loss/blackout/SSE: first motion=${firstMotion.toFixed(0)}ms, largest rendered step=${maxStep.toFixed(3)}`);
+}
+{
+  const samples = [
+    {x:0,y:0,heading:0,speed:10,steering:0,sequence:1,time:100},
+    {x:1,y:0,heading:0,speed:10,steering:0,sequence:2,time:133},
+    {x:2.2,y:0,heading:0,speed:10,steering:0,sequence:4,time:199},
+  ];
+  let previous = null;
+  let rendered = {x:0,y:0};
+  let largestStep = 0;
+  for (let now=100; now<=420; now+=1000/60) {
+    const target = remoteRenderTarget(samples, now);
+    assert.ok(Number.isFinite(target.x), 'buffer produced a non-finite target');
+    rendered = remotePositionStep(rendered, target.x, target.y, 1 / 60, target.speed);
+    if (previous !== null) {
+      assert.ok(rendered.x >= previous - 1e-6, 'remote car moved backwards');
+      largestStep = Math.max(largestStep, rendered.x - previous);
+    }
+    previous = rendered.x;
+  }
+  assert.ok(largestStep < 0.45, `jitter buffer rendered jump ${largestStep}`);
+  console.log(`Jitter buffer: largest rendered step=${largestStep.toFixed(3)}`);
 }
 // At the end of the buffer, prediction must use the newest sample, then stop.
 const sample={time:33,x:.33,y:0,heading:0,speed:10};

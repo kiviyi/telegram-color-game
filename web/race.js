@@ -47,7 +47,10 @@ let localPlayer = null;
 let lastStateSent = 0;
 let statePostInFlight = 0;
 let latestStatePayload = null;
+// A small render buffer absorbs SSE/HTTP jitter. The local car stays immediate;
+// only remote cars are rendered slightly behind the newest packet.
 let remoteStateQueue = new Map();
+const remoteInterpolationDelay = 90;
 let stateSequence = 0;
 let raceFinished = false;
 let localFinishSent = false;
@@ -321,12 +324,17 @@ function updateRaceRoom(room, token) {
       const snapshot = remoteStateQueue.get(remote.number);
       const stamp = performance.now();
       const sequence = Number(remote.stateSequence ?? -1);
-      if (!snapshot || sequence > snapshot.sequence) {
-        remoteStateQueue.set(remote.number, {
+      if (!snapshot || sequence > snapshot[snapshot.length - 1].sequence) {
+        const samples = snapshot || [];
+        samples.push({
           x: remote.x, y: remote.y, heading: remote.heading,
           speed: remote.speed, steering: remote.steering || 0,
           sequence, time: stamp,
         });
+        // Keeping a few samples is enough for interpolation without retaining
+        // stale room snapshots during a long race.
+        while (samples.length > 8) samples.shift();
+        remoteStateQueue.set(remote.number, samples);
       }
       car.visible = true;
       car.userData.speed = remote.speed;
@@ -496,7 +504,10 @@ function carCollision(a, b) {
   const velocityBY = Math.sin(b.userData.heading || 0) * b.userData.speed;
   const closingSpeed = (velocityAX - velocityBX) * collisionNormal.x + (velocityAY - velocityBY) * collisionNormal.y;
   if (closingSpeed < 0) a.userData.speed *= 0.45;
+  // Collision resolution never removes either car from the render tree. This
+  // also restores visibility if a transient state hid one of them.
   a.visible = true;
+  b.visible = true;
   return true;
 }
 function networkTarget(network, now) {
@@ -509,6 +520,30 @@ function networkTarget(network, now) {
     heading: network.heading,
     speed: network.speed,
   };
+}
+function remoteRenderTarget(samples, now) {
+  if (!samples?.length) return null;
+  const renderTime = now - remoteInterpolationDelay;
+  if (samples.length === 1 || renderTime <= samples[0].time) {
+    return { ...samples[0], x: samples[0].x, y: samples[0].y };
+  }
+  for (let index = 1; index < samples.length; index++) {
+    const next = samples[index];
+    const previous = samples[index - 1];
+    if (renderTime > next.time) continue;
+    const span = Math.max(1, next.time - previous.time);
+    const alpha = THREE.MathUtils.clamp((renderTime - previous.time) / span, 0, 1);
+    return {
+      x: THREE.MathUtils.lerp(previous.x, next.x, alpha),
+      y: THREE.MathUtils.lerp(previous.y, next.y, alpha),
+      heading: normalizeAngle(previous.heading + normalizeAngle(next.heading - previous.heading) * alpha),
+      speed: THREE.MathUtils.lerp(previous.speed, next.speed, alpha),
+      steering: THREE.MathUtils.lerp(previous.steering, next.steering, alpha),
+    };
+  }
+  // The newest packet is allowed a short prediction tail so a packet gap does
+  // not make the car stop and restart. remotePositionStep still bounds motion.
+  return networkTarget(samples[samples.length - 1], renderTime);
 }
 function synchronizeStateSequence(localSequence, serverSequence) {
   const acceptedSequence = Number(serverSequence);
@@ -667,8 +702,8 @@ function tick(now) {
     cars.forEach((car) => {
       if (car === playerCar) return;
       const network = remoteStateQueue.get(car.userData.playerNumber);
-      if (network) {
-        const target = networkTarget(network, now);
+      const target = remoteRenderTarget(network, now);
+      if (target) {
         car.userData.speed = target.speed;
         car.userData.heading = target.heading;
         if (!car.userData.networkInitialized) {
@@ -738,7 +773,9 @@ function tick(now) {
 }
 
 function flushRaceState() {
-   if (statePostInFlight >= 4 || !latestStatePayload || !raceRoom || !raceToken || !active) return;
+   // Never queue several old snapshots. The next request always carries the
+   // newest frame, which keeps server order and network latency predictable.
+   if (statePostInFlight || !latestStatePayload || !raceRoom || !raceToken || !active) return;
   const payload = latestStatePayload;
   latestStatePayload = null;
   statePostInFlight++;
