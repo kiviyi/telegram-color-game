@@ -467,7 +467,10 @@ function carCollision(a, b) {
     const radiusB = carDimensions.halfLength * forwardB + carDimensions.halfWidth * sideB;
     const signedDistance = dx * axis.x + dy * axis.y;
     const overlap = radiusA + radiusB - Math.abs(signedDistance);
-    if (overlap <= 0) return false;
+    if (overlap <= 0) {
+      a.userData.collisionWith = null;
+      return false;
+    }
     if (overlap < smallestOverlap) {
       smallestOverlap = overlap;
       collisionNormal = axis.clone().multiplyScalar(signedDistance < 0 ? -1 : 1);
@@ -476,9 +479,15 @@ function carCollision(a, b) {
   // Only the local car is authoritative on this client. Keep the remote
   // snapshot untouched so network interpolation never has to undo collision
   // corrections made by the other player's renderer.
-  a.position.addScaledVector(collisionNormal, smallestOverlap + 0.001);
-  const speedA = a.userData.speed;
-  a.userData.speed = Math.max(0, speedA * 0.72);
+  const now = performance.now();
+  if (a.userData.collisionWith !== b.uuid || now - (a.userData.lastCollisionCorrection || 0) > 120) {
+    const correction = Math.min(smallestOverlap * 0.2 + 0.001, 0.12);
+    a.position.addScaledVector(collisionNormal, correction);
+    a.userData.speed *= 0.78;
+    a.userData.collisionWith = b.uuid;
+    a.userData.lastCollisionCorrection = now;
+  }
+  a.visible = true;
   return true;
 }
 function resolveMapCollisions(car) {
@@ -542,15 +551,21 @@ function tick(now) {
     const braking = controls.brake ? 1 : 0;
     const car = playerCar.userData;
     const grip = wet ? 0.48 : 1;
-    car.speed += (accelerating * 13 - braking * (wet ? 11 : 23) - (accelerating || braking ? 0 : wet ? 1.9 : 3.4)) * dt;
-    car.speed = THREE.MathUtils.clamp(car.speed, 0, 23);
+    if (accelerating) {
+      car.speed += (car.speed < 0 ? 23 : 13) * dt;
+    } else if (braking) {
+      car.speed -= (car.speed > 0 ? (wet ? 11 : 23) : car.speed > -5 ? 4 : 0) * dt;
+    } else if (Math.abs(car.speed) > 0) {
+      car.speed -= Math.sign(car.speed) * (wet ? 1.9 : 3.4) * dt;
+    }
+    car.speed = THREE.MathUtils.clamp(car.speed, -5, 23);
     const steering = Number(controls.right) - Number(controls.left);
     car.steering = THREE.MathUtils.damp(car.steering, steering, 9, dt);
-    const steeringGrip = Math.min(1, car.speed / 4) * grip;
-    const yawInput = -car.steering * steeringGrip * (1.25 + car.speed * 0.05) * dt;
+    const steeringGrip = Math.min(1, Math.abs(car.speed) / 4) * grip;
+    const yawInput = -car.steering * steeringGrip * Math.sign(car.speed) * (1.25 + Math.abs(car.speed) * 0.05) * dt;
     heading = normalizeAngle(heading + yawInput - car.lateralSpeed * 0.018 * dt);
     const movement = car.speed * dt;
-    const lateralAcceleration = -Math.sin(heading) * car.steering * car.speed * (wet ? 0.9 : 0.28);
+    const lateralAcceleration = -Math.sin(heading) * car.steering * Math.abs(car.speed) * (wet ? 0.9 : 0.28);
     car.lateralSpeed += lateralAcceleration * dt;
     car.lateralSpeed *= Math.exp(-(wet ? 0.7 : 3.8) * grip * dt);
     playerCar.position.x += Math.cos(heading) * movement - Math.sin(heading) * car.lateralSpeed * dt;
@@ -612,15 +627,15 @@ function tick(now) {
     cars.forEach((car) => {
       if (car === playerCar) return;
        const snapshots = remoteStateQueue.get(car.userData.playerNumber) || [];
-       const renderAt = now - 90;
+       const renderAt = now - 50;
        while (snapshots.length > 2 && snapshots[1].time <= renderAt) snapshots.shift();
        const first = snapshots[0];
        const second = snapshots[1];
        if (first) {
-         let t = second ? THREE.MathUtils.clamp((renderAt - first.time) / Math.max(1, second.time - first.time), 0, 1) : 1;
-         if (!second && now - first.time > 350) t = Math.min(1, (now - first.time - 350) / 1000);
-         const targetX = second ? THREE.MathUtils.lerp(first.x, second.x, t) : first.x + Math.cos(first.heading) * first.speed * t;
-         const targetY = second ? THREE.MathUtils.lerp(first.y, second.y, t) : first.y + Math.sin(first.heading) * first.speed * t;
+         const t = second ? THREE.MathUtils.clamp((renderAt - first.time) / Math.max(1, second.time - first.time), 0, 1) : 1;
+         const extrapolation = second ? 0 : THREE.MathUtils.clamp((renderAt - first.time) / 1000, 0, 0.08);
+         const targetX = second ? THREE.MathUtils.lerp(first.x, second.x, t) : first.x + Math.cos(first.heading) * first.speed * extrapolation;
+         const targetY = second ? THREE.MathUtils.lerp(first.y, second.y, t) : first.y + Math.sin(first.heading) * first.speed * extrapolation;
          const targetHeading = second ? normalizeAngle(first.heading + normalizeAngle(second.heading - first.heading) * t) : first.heading;
          if (!car.userData.networkInitialized) {
            car.position.set(targetX, targetY, 0.7);
@@ -637,10 +652,11 @@ function tick(now) {
        const renderHeading = car.userData.renderHeading ?? car.userData.heading ?? 0;
        car.rotation.z = car.userData.renderHeading - Math.PI / 2;
        car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
-       if (carCollision(playerCar, car)) {
-           routeDistance = Math.max(0, routeDistance - movement * 0.5);
-       }
-    });
+        if (carCollision(playerCar, car)) {
+            routeDistance = Math.max(0, routeDistance - movement * 0.5);
+        }
+     });
+     playerCar.visible = true;
     localPlayer.position = routeDistance;
     localPlayer.x = playerCar.position.x;
     localPlayer.y = playerCar.position.y;
@@ -666,7 +682,7 @@ function tick(now) {
   const targetPosition = new THREE.Vector3(playerCar.position.x, playerCar.position.y, 29);
   camera.position.lerp(targetPosition, 1 - Math.exp(-dt * 2.5));
   camera.lookAt(playerCar.position.x, playerCar.position.y, 0);
-  if (active && frame++ % 2 === 0) renderer.render(scene, camera);
+  if (active) renderer.render(scene, camera);
 }
 
 function flushRaceState(isFinish = false) {
