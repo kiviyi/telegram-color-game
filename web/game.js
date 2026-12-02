@@ -20,6 +20,7 @@ let racePollInFlight = 0;
 let raceEventSource = null;
 let raceTicketTimer = null;
 let racePollingGeneration = 0;
+let raceLastEventAt = 0;
 let raceModulePromise = null;
 let raceConditionLap = 0;
 let shooterRoom = null;
@@ -304,10 +305,10 @@ function startRacePolling() {
   if (!raceRoom || !raceToken) return;
   const code = encodeURIComponent(raceRoom.code);
   const sessionToken = raceToken;
-  let lastEventAt = performance.now();
+  raceLastEventAt = performance.now();
   racePollTimer = setInterval(async () => {
     const streamUnavailable = !window.EventSource || !raceEventSource || raceEventSource.readyState !== 1;
-    if (generation !== racePollingGeneration || !raceRoom || raceToken !== sessionToken || encodeURIComponent(raceRoom.code) !== code || racePollInFlight || (!streamUnavailable && performance.now() - lastEventAt < 6500)) return;
+    if (generation !== racePollingGeneration || !raceRoom || raceToken !== sessionToken || encodeURIComponent(raceRoom.code) !== code || racePollInFlight || (!streamUnavailable && performance.now() - raceLastEventAt < 6500)) return;
     racePollInFlight++;
     try {
       const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(2000) : undefined;
@@ -347,13 +348,13 @@ function connectRaceEventStream(code, sessionToken, generation) {
       raceEventSource = null;
       connectRaceEventStream(code, sessionToken, generation);
     }, 240000);
-    eventSource.onopen = () => { if (generation === racePollingGeneration) lastEventAt = performance.now(); };
-    eventSource.addEventListener("heartbeat", () => { if (generation === racePollingGeneration) lastEventAt = performance.now(); });
+    eventSource.onopen = () => { if (generation === racePollingGeneration) raceLastEventAt = performance.now(); };
+    eventSource.addEventListener("heartbeat", () => { if (generation === racePollingGeneration) raceLastEventAt = performance.now(); });
     eventSource.onmessage = (event) => {
       try {
         const nextRoom = JSON.parse(event.data).room;
         if (generation !== racePollingGeneration || raceEventSource !== eventSource || raceToken !== sessionToken) return;
-        lastEventAt = performance.now();
+        raceLastEventAt = performance.now();
         if (!nextRoom || nextRoom.code !== raceRoom?.code || Number(nextRoom.revision || 0) <= Number(raceRoom.revision || 0)) return;
         raceRoom = nextRoom;
         if (raceRoom.conditionLap > raceConditionLap) {
