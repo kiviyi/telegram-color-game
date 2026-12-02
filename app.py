@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 from flask_cors import CORS
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +20,9 @@ CORS(app)
 COLORS = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]
 rooms: dict[str, "Room"] = {}
 rooms_lock = threading.Lock()
+race_revision_changed = threading.Condition(rooms_lock)
+race_stream_slots = threading.BoundedSemaphore(16)
+race_event_tickets: dict[str, tuple[str, str, float]] = {}
 races: dict[str, "RaceRoom"] = {}
 
 RACE_ROUTE = [
@@ -359,6 +362,7 @@ def join_race(code: str):
         if len(room.players) == room.max_players:
             room.started = True
         room.revision += 1
+        race_revision_changed.notify_all()
         return jsonify({"room": race_room_view(room, token), "playerToken": token})
 
 
@@ -399,6 +403,8 @@ def update_race_state(code: str):
         except (TypeError, ValueError):
             return jsonify({"error": "Некорректный номер состояния"}), 400
         if sequence <= player.state_sequence:
+            return jsonify({"room": race_room_view(room, token), "stale": True})
+        if payload.get("round", room.round_number) != room.round_number:
             return jsonify({"room": race_room_view(room, token), "stale": True})
         x = max(-1000.0, min(values["x"], 1000.0))
         y = max(-1000.0, min(values["y"], 1000.0))
@@ -470,7 +476,117 @@ def update_race_state(code: str):
                 room.time_of_day = random.choice(("day", "night"))
                 room.weather = random.choice(("dry", "rain"))
         room.revision += 1
+        race_revision_changed.notify_all()
         return jsonify({"room": race_room_view(room, token)})
+
+
+@app.post("/api/races/<code>/snapshot")
+def post_race_snapshot(code: str):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        if find_race_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        return jsonify({"room": race_room_view(room, token)})
+
+
+@app.post("/api/races/<code>/events-ticket")
+def create_race_event_ticket(code: str):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    now = time.monotonic()
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        if find_race_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+        for old_ticket, (_, _, expires_at) in list(race_event_tickets.items()):
+            if expires_at <= now:
+                race_event_tickets.pop(old_ticket, None)
+        ticket = secrets.token_urlsafe(24)
+        race_event_tickets[ticket] = (code, token, now + 300)
+        return jsonify({"ticket": ticket}), 201
+
+
+@app.get("/api/races/<code>/events")
+def race_events(code: str):
+    ticket = request.args.get("ticket", "")
+    try:
+        after_revision = int(request.args.get("after", "-1"))
+    except ValueError:
+        after_revision = -1
+    with rooms_lock:
+        room = races.get(code)
+        if room is None:
+            return jsonify({"error": "Гоночная комната не найдена"}), 404
+        grant = race_event_tickets.get(ticket)
+        if grant is None or grant[0] != code or grant[2] <= time.monotonic():
+            return jsonify({"error": "Недействительный гоночный поток"}), 403
+        token = grant[1]
+        if find_race_player(room, token) is None:
+            return jsonify({"error": "Игрок не найден"}), 403
+
+    def stream():
+        revision = after_revision
+        last_heartbeat = time.monotonic()
+        heartbeat_interval = 5.0
+        yield ": connected\n\n"
+        while True:
+            with race_revision_changed:
+                current = races.get(code)
+                closed = current is None or current.closed or find_race_player(current, token) is None
+                if not closed and current.revision > revision:
+                    revision = current.revision
+                    payload = json.dumps({"room": race_room_view(current, token)}, separators=(",", ":"))
+                else:
+                    payload = None
+                if not closed and payload is None:
+                    remaining = heartbeat_interval - (time.monotonic() - last_heartbeat)
+                    race_revision_changed.wait(timeout=max(0.001, remaining))
+            if closed:
+                yield "event: closed\ndata: {}\n\n"
+                return
+            if payload is not None:
+                yield f"data: {payload}\n\n"
+                last_heartbeat = time.monotonic()
+            elif time.monotonic() - last_heartbeat >= heartbeat_interval:
+                yield "event: heartbeat\ndata: {}\n\n"
+                last_heartbeat = time.monotonic()
+
+    if not race_stream_slots.acquire(blocking=False):
+        return jsonify({"error": "Stream capacity reached; use polling"}), 503
+
+    slot_released = False
+    release_lock = threading.Lock()
+
+    def release_slot():
+        nonlocal slot_released
+        with release_lock:
+            if slot_released:
+                return
+            slot_released = True
+        race_stream_slots.release()
+
+    @stream_with_context
+    def bounded_stream():
+        try:
+            yield from stream()
+        finally:
+            release_slot()
+
+    response = Response(
+        bounded_stream(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+    response.call_on_close(release_slot)
+    return response
 
 
 @app.post("/api/races/<code>/ready")
@@ -508,6 +624,7 @@ def ready_race(code: str):
             room.weather = room.start_weather
             room.condition_lap = 0
         room.revision += 1
+        race_revision_changed.notify_all()
         return jsonify({"room": race_room_view(room, token)})
 
 
@@ -523,9 +640,13 @@ def leave_race(code: str):
         room.players = [player for player in room.players if player.token != token]
         if not room.players:
             del races[code]
+            for old_ticket, (ticket_code, _, _) in list(race_event_tickets.items()):
+                if ticket_code == code:
+                    race_event_tickets.pop(old_ticket, None)
         else:
             room.closed = True
             room.revision += 1
+        race_revision_changed.notify_all()
         return jsonify({"ok": True})
 
 

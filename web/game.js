@@ -16,7 +16,10 @@ let readyRequestPending = false;
 let raceRoom = null;
 let raceToken = null;
 let racePollTimer = null;
-let racePollInFlight = false;
+let racePollInFlight = 0;
+let raceEventSource = null;
+let raceTicketTimer = null;
+let racePollingGeneration = 0;
 let raceModulePromise = null;
 let raceConditionLap = 0;
 let shooterRoom = null;
@@ -62,7 +65,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=race-state-snapshot-9").catch((error) => {
+    raceModulePromise = import("/race.js?v=race-state-snapshot-10").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -126,7 +129,13 @@ document.addEventListener("click", (event) => {
   if (action === "exit") window.dispatchEvent(new Event("race:exit"));
 });
 window.addEventListener("race:closed", () => {
+  racePollingGeneration++;
   clearInterval(racePollTimer);
+  clearTimeout(raceTicketTimer);
+  raceTicketTimer = null;
+  raceEventSource?.close();
+  raceEventSource = null;
+  window.dispatchEvent(new Event("race:leave"));
   raceRoom = null;
   raceToken = null;
   sessionStorage.removeItem("race-session");
@@ -286,31 +295,94 @@ async function enterRaceRoom(data) {
   startRacePolling();
 }
 function startRacePolling() {
+  const generation = ++racePollingGeneration;
   clearInterval(racePollTimer);
+  clearTimeout(raceTicketTimer);
+  raceTicketTimer = null;
+  raceEventSource?.close();
+  raceEventSource = null;
+  if (!raceRoom || !raceToken) return;
+  const code = encodeURIComponent(raceRoom.code);
+  const sessionToken = raceToken;
+  let lastEventAt = performance.now();
   racePollTimer = setInterval(async () => {
-    if (!raceRoom || !raceToken || racePollInFlight) return;
-    racePollInFlight = true;
+    const streamUnavailable = !window.EventSource || !raceEventSource || raceEventSource.readyState !== 1;
+    if (generation !== racePollingGeneration || !raceRoom || raceToken !== sessionToken || encodeURIComponent(raceRoom.code) !== code || racePollInFlight || (!streamUnavailable && performance.now() - lastEventAt < 6500)) return;
+    racePollInFlight++;
     try {
-      const response = await fetch(api(`/api/races/${encodeURIComponent(raceRoom.code)}?playerToken=${encodeURIComponent(raceToken)}`), { cache: "no-store" });
-      if (!response.ok) {
-        if (response.status === 404 || response.status === 403) window.dispatchEvent(new Event("race:closed"));
-        return;
-      }
-      const nextRoom = (await response.json()).room;
-      if (Number(nextRoom.revision || 0) < Number(raceRoom.revision || 0)) return;
-      raceRoom = nextRoom;
-      if (raceRoom.conditionLap > raceConditionLap) {
-        raceConditionLap = raceRoom.conditionLap;
-        window.dispatchEvent(new CustomEvent("race:conditions-changed", { detail: raceRoom }));
-      }
-      window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
-    } catch { /* transient network errors are retried on the next poll */ }
-    finally { racePollInFlight = false; }
+      const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(2000) : undefined;
+      const response = await fetch(api(`/api/races/${code}/snapshot`), {
+        method: "POST",
+        cache: "no-store",
+        signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerToken: sessionToken }),
+      });
+      if (generation !== racePollingGeneration || raceToken !== sessionToken || encodeURIComponent(raceRoom?.code) !== code) return;
+      if (response.status === 403 || response.status === 404) window.dispatchEvent(new Event("race:closed"));
+      else if (response.ok) window.dispatchEvent(new CustomEvent("race:session-snapshot", {
+        detail: { room: (await response.json()).room, token: sessionToken, code: raceRoom.code },
+      }));
+    } catch { /* Retry on the next fallback poll. */ }
+    finally { racePollInFlight--; }
   }, 250);
+  if (!window.EventSource) return;
+  connectRaceEventStream(code, sessionToken, generation);
 }
-window.addEventListener("race:state-snapshot", (event) => {
-  const nextRoom = event.detail;
-  if (!raceRoom || nextRoom.code !== raceRoom.code || Number(nextRoom.revision || 0) < Number(raceRoom.revision || 0)) return;
+function connectRaceEventStream(code, sessionToken, generation) {
+  fetch(api(`/api/races/${code}/events-ticket`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerToken: sessionToken }),
+  }).then(async (response) => {
+    if (!response.ok) throw new Error(`Race event ticket request failed: ${response.status}`);
+    const { ticket } = await response.json();
+    if (generation !== racePollingGeneration || raceToken !== sessionToken || !ticket) return;
+    const eventSource = new EventSource(api(`/api/races/${code}/events?ticket=${encodeURIComponent(ticket)}&after=${Number(raceRoom.revision || 0)}`));
+    raceEventSource = eventSource;
+    clearTimeout(raceTicketTimer);
+    raceTicketTimer = setTimeout(() => {
+      if (generation !== racePollingGeneration || raceEventSource !== eventSource) return;
+      eventSource.close();
+      raceEventSource = null;
+      connectRaceEventStream(code, sessionToken, generation);
+    }, 240000);
+    eventSource.onopen = () => { if (generation === racePollingGeneration) lastEventAt = performance.now(); };
+    eventSource.addEventListener("heartbeat", () => { if (generation === racePollingGeneration) lastEventAt = performance.now(); });
+    eventSource.onmessage = (event) => {
+      try {
+        const nextRoom = JSON.parse(event.data).room;
+        if (generation !== racePollingGeneration || raceEventSource !== eventSource || raceToken !== sessionToken) return;
+        lastEventAt = performance.now();
+        if (!nextRoom || nextRoom.code !== raceRoom?.code || Number(nextRoom.revision || 0) <= Number(raceRoom.revision || 0)) return;
+        raceRoom = nextRoom;
+        if (raceRoom.conditionLap > raceConditionLap) {
+          raceConditionLap = raceRoom.conditionLap;
+          window.dispatchEvent(new CustomEvent("race:conditions-changed", { detail: raceRoom }));
+        }
+        window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
+      } catch { /* malformed event; EventSource continues with the next one */ }
+    };
+    eventSource.addEventListener("closed", () => {
+      if (generation === racePollingGeneration && raceEventSource === eventSource) window.dispatchEvent(new Event("race:closed"));
+    });
+    eventSource.onerror = () => {
+      if (generation !== racePollingGeneration || raceEventSource !== eventSource || eventSource.readyState !== 2) return;
+      eventSource.close();
+      raceEventSource = null;
+      clearTimeout(raceTicketTimer);
+      raceTicketTimer = setTimeout(() => connectRaceEventStream(code, sessionToken, generation), 1500);
+    };
+  }).catch(() => {
+    if (generation !== racePollingGeneration || raceToken !== sessionToken) return;
+    clearTimeout(raceTicketTimer);
+    raceTicketTimer = setTimeout(() => connectRaceEventStream(code, sessionToken, generation), 1500);
+  });
+}
+window.addEventListener("race:session-snapshot", (event) => {
+  const { room: nextRoom, token, code } = event.detail || {};
+  if (!raceRoom || raceToken !== token || raceRoom.code !== code) return;
+  if (!nextRoom || nextRoom.code !== code || Number(nextRoom.revision || 0) <= Number(raceRoom.revision || 0)) return;
   raceRoom = nextRoom;
   if (raceRoom.conditionLap > raceConditionLap) {
     raceConditionLap = raceRoom.conditionLap;
@@ -320,17 +392,29 @@ window.addEventListener("race:state-snapshot", (event) => {
 });
 async function continueRace() {
   if (!raceRoom || !raceToken) return;
-  await sendRace(`/api/races/${encodeURIComponent(raceRoom.code)}/ready`, "POST", { playerToken: raceToken }, (data) => {
+  const sessionToken = raceToken;
+  const sessionCode = raceRoom.code;
+  await sendRace(`/api/races/${encodeURIComponent(sessionCode)}/ready`, "POST", { playerToken: sessionToken }, (data) => {
+    if (raceToken !== sessionToken || raceRoom?.code !== sessionCode || Number(data.room.revision || 0) <= Number(raceRoom.revision || 0)) return;
     raceRoom = data.room;
     window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
   });
 }
 async function leaveRaceRoom() {
   const current = raceRoom;
-  if (current && raceToken) await sendRace(`/api/races/${encodeURIComponent(current.code)}/leave`, "POST", { playerToken: raceToken }, () => {});
+  const currentToken = raceToken;
+  const leaveRequest = current && currentToken
+    ? sendRace(`/api/races/${encodeURIComponent(current.code)}/leave`, "POST", { playerToken: currentToken }, () => {})
+    : Promise.resolve();
   clearInterval(racePollTimer);
+  clearTimeout(raceTicketTimer);
+  raceTicketTimer = null;
+  racePollingGeneration++;
+  raceEventSource?.close();
+  raceEventSource = null;
   window.dispatchEvent(new Event("race:leave"));
   window.dispatchEvent(new Event("race:closed"));
+  await leaveRequest;
 }
 function clearRaceSession() {
   raceRoom = null;

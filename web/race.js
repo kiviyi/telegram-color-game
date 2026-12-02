@@ -45,7 +45,7 @@ let raceToken = null;
 let raceLaps = 3;
 let localPlayer = null;
 let lastStateSent = 0;
-let statePostInFlight = false;
+let statePostInFlight = 0;
 let latestStatePayload = null;
 let remoteStateQueue = new Map();
 let stateSequence = 0;
@@ -272,6 +272,7 @@ function setRaceSession({ room, token }) {
   raceLaps = room.laps;
   const current = room.players.find((player) => player.token === token);
   if (!current) return;
+  stateSequence = synchronizeStateSequence(stateSequence, current.stateSequence);
   const roster = room.players.map((player) => player.token).join(":");
   const rosterChanged = roster !== previousRoster;
   if (!playerCar || localPlayer?.token !== token || rosterChanged) {
@@ -285,11 +286,17 @@ function setRaceSession({ room, token }) {
     remoteStateQueue = new Map();
     playerCar = cars[room.players.findIndex((player) => player.token === token)];
     localPlayer = current;
-    stateSequence = 0;
+    stateSequence = Math.max(0, Number(current.stateSequence ?? -1));
     if (room.round === 1 || rosterChanged) applyConditions(room.timeOfDay === "night", room.weather === "rain");
     resetRace(room.started);
   }
   localPlayer = current;
+  if (previousRoom && previousRoom.round !== room.round) {
+    remoteStateQueue.clear();
+    cars.forEach((car) => {
+      if (car !== playerCar) car.userData.networkInitialized = false;
+    });
+  }
   if (!rosterChanged && room.started && (!previousRoom?.started || room.round !== previousRoom.round)) resetRace(true);
   if (!rosterChanged && previousRoom?.round !== room.round && room.changingConditions) applyConditions(room.timeOfDay === "night", room.weather === "rain");
   if (!room.started) running = false;
@@ -315,17 +322,11 @@ function updateRaceRoom(room, token) {
       const stamp = performance.now();
       const sequence = Number(remote.stateSequence ?? -1);
       if (!snapshot || sequence > snapshot.sequence) {
-        const samples = snapshot?.samples || [];
-        const previous = samples[samples.length - 1];
-        const age = previous ? Math.max(0.001, (stamp - previous.time) / 1000) : 0;
-        const measuredSpeed = previous ? Math.hypot(remote.x - previous.x, remote.y - previous.y) / age : Math.abs(remote.speed);
-        samples.push({
+        remoteStateQueue.set(remote.number, {
           x: remote.x, y: remote.y, heading: remote.heading,
-          speed: Math.sign(remote.speed || 1) * Math.min(26, measuredSpeed),
-          steering: remote.steering || 0, sequence, time: stamp,
+          speed: remote.speed, steering: remote.steering || 0,
+          sequence, time: stamp,
         });
-        if (samples.length > 12) samples.splice(0, samples.length - 12);
-        remoteStateQueue.set(remote.number, { sequence, samples });
       }
       car.visible = true;
       car.userData.speed = remote.speed;
@@ -486,9 +487,9 @@ function carCollision(a, b) {
       collisionNormal = axis.clone().multiplyScalar(signedDistance < 0 ? -1 : 1);
     }
   }
-  const correction = Math.min(smallestOverlap * 0.5 + 0.002, 0.35);
-  a.position.addScaledVector(collisionNormal, correction);
-  b.position.addScaledVector(collisionNormal, -correction);
+  // Vector2 has no z: passing it to Vector3.addScaledVector poisons z with NaN.
+  a.position.x += collisionNormal.x * Math.min(smallestOverlap + 0.002, 0.6);
+  a.position.y += collisionNormal.y * Math.min(smallestOverlap + 0.002, 0.6);
   const velocityAX = Math.cos(a.userData.heading || 0) * a.userData.speed;
   const velocityAY = Math.sin(a.userData.heading || 0) * a.userData.speed;
   const velocityBX = Math.cos(b.userData.heading || 0) * b.userData.speed;
@@ -497,6 +498,37 @@ function carCollision(a, b) {
   if (closingSpeed < 0) a.userData.speed *= 0.45;
   a.visible = true;
   return true;
+}
+function networkTarget(network, now) {
+  const age = THREE.MathUtils.clamp((now - network.time) / 1000, 0, 1.5);
+  const predictionTime = Math.min(age, 0.12) + 0.12 * (1 - Math.exp(-Math.max(0, age - 0.12) / 0.12));
+  const travel = network.speed * predictionTime;
+  return {
+    x: network.x + Math.cos(network.heading) * travel,
+    y: network.y + Math.sin(network.heading) * travel,
+    heading: network.heading,
+    speed: network.speed,
+  };
+}
+function synchronizeStateSequence(localSequence, serverSequence) {
+  const acceptedSequence = Number(serverSequence);
+  return Number.isFinite(acceptedSequence) ? Math.max(localSequence, acceptedSequence) : localSequence;
+}
+function remotePositionStep(position, targetX, targetY, dt, targetSpeed) {
+  const deltaX = targetX - position.x;
+  const deltaY = targetY - position.y;
+  const error = Math.hypot(deltaX, deltaY);
+  const blend = error > 8 ? 0.45 : 1 - Math.exp(-dt * 20);
+  let stepX = deltaX * blend;
+  let stepY = deltaY * blend;
+  const maxStep = Math.max(0.14, Math.min(0.42, Math.abs(targetSpeed) * dt * 0.75 + 0.14));
+  const stepLength = Math.hypot(stepX, stepY);
+  if (stepLength > maxStep) {
+    const scale = maxStep / stepLength;
+    stepX *= scale;
+    stepY *= scale;
+  }
+  return { x: position.x + stepX, y: position.y + stepY };
 }
 function resolveMapCollisions(car) {
   let collided = false;
@@ -634,42 +666,49 @@ function tick(now) {
 
     cars.forEach((car) => {
       if (car === playerCar) return;
-       const network = remoteStateQueue.get(car.userData.playerNumber);
-       const samples = network?.samples || [];
-       const renderAt = now - 85;
-       while (samples.length > 2 && samples[1].time < renderAt) samples.shift();
-       const first = samples[0];
-       const second = samples[1];
-       if (first) {
-         const t = second ? THREE.MathUtils.clamp((renderAt - first.time) / Math.max(1, second.time - first.time), 0, 1) : 1;
-         const extrapolation = second ? 0 : THREE.MathUtils.clamp((renderAt - first.time) / 1000, 0, 0.1);
-         const targetX = second ? THREE.MathUtils.lerp(first.x, second.x, t) : first.x + Math.cos(first.heading) * first.speed * extrapolation;
-         const targetY = second ? THREE.MathUtils.lerp(first.y, second.y, t) : first.y + Math.sin(first.heading) * first.speed * extrapolation;
-         const targetHeading = second ? normalizeAngle(first.heading + normalizeAngle(second.heading - first.heading) * t) : first.heading;
-         const targetSpeed = second ? THREE.MathUtils.lerp(first.speed, second.speed, t) : first.speed;
-         car.userData.speed = targetSpeed;
-         if (!car.userData.networkInitialized) {
-           car.position.set(targetX, targetY, 0.7);
-           car.userData.renderHeading = targetHeading;
-           car.userData.networkInitialized = true;
-         } else {
-           const error = Math.hypot(targetX - car.position.x, targetY - car.position.y);
-           const blend = error > 8 ? 0.35 : 1 - Math.exp(-dt * 24);
-           car.position.x += (targetX - car.position.x) * blend;
-           car.position.y += (targetY - car.position.y) * blend;
-           car.userData.renderHeading = normalizeAngle(car.userData.renderHeading + normalizeAngle(targetHeading - car.userData.renderHeading) * (1 - Math.exp(-dt * 28)));
-         }
-       }
-       car.visible = true;
-       car.position.z = 0.7;
-       const renderHeading = car.userData.renderHeading ?? car.userData.heading ?? 0;
-       car.rotation.z = car.userData.renderHeading - Math.PI / 2;
-       car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
-        if (carCollision(playerCar, car)) {
-            routeDistance = Math.max(0, routeDistance - movement * 0.5);
+      const network = remoteStateQueue.get(car.userData.playerNumber);
+      if (network) {
+        const target = networkTarget(network, now);
+        car.userData.speed = target.speed;
+        car.userData.heading = target.heading;
+        if (!car.userData.networkInitialized) {
+          car.position.set(target.x, target.y, 0.7);
+          car.userData.renderHeading = target.heading;
+          car.userData.networkInitialized = true;
+        } else {
+          const next = remotePositionStep(car.position, target.x, target.y, dt, target.speed);
+          const distance = Math.hypot(next.x - car.position.x, next.y - car.position.y);
+          const steps = Math.min(32, Math.max(1, Math.ceil(distance / 0.35)));
+          const startX = car.position.x;
+          const startY = car.position.y;
+          let contact = false;
+          for (let step = 1; step <= steps; step++) {
+            const fraction = step / steps;
+            car.position.x = THREE.MathUtils.lerp(startX, next.x, fraction);
+            car.position.y = THREE.MathUtils.lerp(startY, next.y, fraction);
+            if (carCollision(playerCar, car)) {
+              contact = true;
+              routeDistance = Math.max(0, routeDistance - movement * 0.5);
+              break;
+            }
+          }
+          if (!contact) {
+            car.position.x = next.x;
+            car.position.y = next.y;
+          }
+          car.userData.renderHeading = normalizeAngle(
+            car.userData.renderHeading
+              + normalizeAngle(target.heading - car.userData.renderHeading) * (1 - Math.exp(-dt * 28)),
+          );
         }
-     });
-     playerCar.visible = true;
+      }
+      car.visible = true;
+      car.position.z = 0.7;
+      const renderHeading = car.userData.renderHeading ?? car.userData.heading ?? 0;
+      car.rotation.z = renderHeading - Math.PI / 2;
+      car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
+    });
+    playerCar.visible = true;
     localPlayer.position = routeDistance;
     localPlayer.x = playerCar.position.x;
     localPlayer.y = playerCar.position.y;
@@ -689,7 +728,7 @@ function tick(now) {
     lastStateSent = now;
     const bestLap = lapTimes.length ? Math.min(...lapTimes) : elapsed;
     latestStatePayload = { playerToken: raceToken, sequence: ++stateSequence, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap };
-    flushRaceState(true);
+    flushRaceState();
   }
 
   const targetPosition = new THREE.Vector3(playerCar.position.x, playerCar.position.y, 29);
@@ -698,25 +737,34 @@ function tick(now) {
   if (active) renderer.render(scene, camera);
 }
 
-function flushRaceState(isFinish = false) {
-  if (statePostInFlight || !latestStatePayload || !raceRoom || !raceToken) return;
+function flushRaceState() {
+   if (statePostInFlight >= 4 || !latestStatePayload || !raceRoom || !raceToken || !active) return;
   const payload = latestStatePayload;
   latestStatePayload = null;
-  statePostInFlight = true;
-  fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, {
+  statePostInFlight++;
+  const sessionCode = raceRoom.code;
+  const sessionToken = raceToken;
+  const sessionRound = raceRoom.round;
+  payload.round = sessionRound;
+  const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(2000) : undefined;
+  fetch(`/api/races/${encodeURIComponent(sessionCode)}/state`, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then(async (response) => {
       if (!response.ok) return;
       const data = await response.json();
-      if (data.room) window.dispatchEvent(new CustomEvent("race:state-snapshot", { detail: data.room }));
-      if (isFinish) {
+      if (!active || raceToken !== sessionToken || raceRoom?.code !== sessionCode || raceRoom.round !== sessionRound) return;
+      if (data.room) window.dispatchEvent(new CustomEvent("race:session-snapshot", {
+        detail: { room: data.room, token: sessionToken, code: sessionCode },
+      }));
+      if (payload.finished) {
         const me = data.room?.players?.find((player) => player.token === raceToken);
         if (me?.finished) localFinishSent = true;
       }
     }).catch(() => {}).finally(() => {
-      statePostInFlight = false;
+      statePostInFlight--;
       if (latestStatePayload) flushRaceState();
     });
 }
