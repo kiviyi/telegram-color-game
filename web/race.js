@@ -45,6 +45,7 @@ let raceToken = null;
 let raceLaps = 3;
 let localPlayer = null;
 let lastStateSent = 0;
+let statePostInFlight = false;
 let raceFinished = false;
 let localFinishSent = false;
 let pendingRaceSession = null;
@@ -57,8 +58,7 @@ let lap = 1;
 let lapStartedAt = 0;
 let lapTimes = [];
 let routeDistance = 0;
-let startGateArmed = false;
-let previousStartGateSide = 0;
+let nextCheckpoint = 0;
 let lastTime = 0;
 let frame = 0;
 const controls = { left: false, right: false, accelerate: false, brake: false };
@@ -75,6 +75,8 @@ const routeMetrics = (() => {
   return { segments, length: total };
 })();
 const carDimensions = { halfWidth: 1.1, halfLength: 2.0 };
+const checkpointSpacing = 14;
+const mapColliders = [];
 const carColors = [0x1689ed, 0xf47b20, 0x8c4de8, 0x39b978, 0xe34665, 0xe8bc32, 0x38c9c4, 0xb9d6e8];
 
 const storedBest = Number(localStorage.getItem("race-best-ms")) || 0;
@@ -196,6 +198,15 @@ new GLTFLoader().load("/assets/race-track.glb?v=car-models-5", (gltf) => {
     if (name.includes("wide sculpted asphalt circuit")) object.position.y -= 0.08;
     if (name.includes("inner painted edge") || name.includes("outer painted edge")) object.position.y += 0.04;
     object.renderOrder = name.includes("painted edge") ? 2 : 1;
+    // The road and painted markings are driveable surfaces, not obstacles.
+    if (/racer|wide sculpted asphalt|race grounds|infield lawn|painted edge|starting grid|start finish line/.test(name)) return;
+    object.geometry.computeBoundingBox();
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty() || bounds.max.z < -0.25 || bounds.min.z > 12) return;
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    if (size.x < 0.35 || size.y < 0.35 || size.x > 32 || size.y > 32) return;
+    mapColliders.push({ x: center.x, y: center.y, halfWidth: Math.max(0.22, size.x / 2), halfLength: Math.max(0.22, size.y / 2) });
   });
   if (pendingRaceSession) setRaceSession(pendingRaceSession);
   track.traverse((object) => {
@@ -225,7 +236,7 @@ function resetRace(startImmediately = false) {
   lap = 1;
   routeDistance = 0;
   const startOffset = ((localPlayer?.number || 1) - 1) * 2.4;
-  startGateArmed = false;
+  nextCheckpoint = 0;
   elapsed = 0;
   lapStartedAt = 0;
   lapTimes = [];
@@ -235,8 +246,7 @@ function resetRace(startImmediately = false) {
   message.hidden = true;
   message.textContent = "";
   playerCar.position.set(route[0][0] - Math.sin(heading) * startOffset, route[0][1] + Math.cos(heading) * startOffset, 0.7);
-  previousStartGateSide = (playerCar.position.x - route[0][0]) * Math.cos(heading)
-    + (playerCar.position.y - route[0][1]) * Math.sin(heading);
+  playerCar.userData.previousPosition = playerCar.position.clone();
   playerCar.rotation.set(0, 0, heading - Math.PI / 2);
   playerCar.userData.speed = 0;
   playerCar.userData.lateralSpeed = 0;
@@ -294,10 +304,17 @@ function updateRaceRoom(room, token) {
   otherPlayers.forEach((remote) => {
     const car = cars[remote.number - 1];
     if (!car) return;
-     car.position.set(remote.x, remote.y, 0.7);
-     car.rotation.z = remote.heading - Math.PI / 2;
-     car.userData.speed = remote.speed;
-     car.userData.heading = remote.heading;
+      if (!car.userData.networkInitialized) {
+        car.position.set(remote.x, remote.y, 0.7);
+        car.userData.renderHeading = remote.heading;
+        car.userData.networkInitialized = true;
+      }
+      car.userData.networkX = remote.x;
+      car.userData.networkY = remote.y;
+      car.userData.networkHeading = remote.heading;
+      car.userData.networkUpdatedAt = performance.now();
+      car.userData.speed = remote.speed;
+      car.userData.heading = remote.heading;
      car.userData.steering = remote.steering || 0;
      car.userData.steeredWheels.forEach((pivot) => { pivot.rotation.z = -car.userData.steering * 0.38; });
   });
@@ -462,6 +479,31 @@ function carCollision(a, b) {
   b.userData.speed = Math.max(0, speedB + closingSpeed * 0.45);
   return true;
 }
+function resolveMapCollisions(car) {
+  let collided = false;
+  for (const obstacle of mapColliders) {
+    const dx = car.position.x - obstacle.x;
+    const dy = car.position.y - obstacle.y;
+    const angle = car.userData.heading || 0;
+    const forward = new THREE.Vector2(Math.cos(angle), Math.sin(angle));
+    const side = new THREE.Vector2(-forward.y, forward.x);
+    const axes = [forward, side, new THREE.Vector2(1, 0), new THREE.Vector2(0, 1)];
+    const overlaps = axes.map((axis) => {
+      const carRadius = carDimensions.halfLength * Math.abs(axis.dot(forward)) + carDimensions.halfWidth * Math.abs(axis.dot(side));
+      const obstacleRadius = obstacle.halfWidth * Math.abs(axis.x) + obstacle.halfLength * Math.abs(axis.y);
+      return [axis, carRadius + obstacleRadius - Math.abs(dx * axis.x + dy * axis.y)];
+    });
+    if (overlaps.some(([, depth]) => depth <= 0)) continue;
+    const [axis, depth] = overlaps.reduce((smallest, overlap) => overlap[1] < smallest[1] ? overlap : smallest);
+    const direction = dx * axis.x + dy * axis.y < 0 ? -1 : 1;
+    car.position.x += axis.x * direction * (depth + 0.002);
+    car.position.y += axis.y * direction * (depth + 0.002);
+    car.userData.speed *= 0.72;
+    car.userData.lateralSpeed *= 0.45;
+    collided = true;
+  }
+  return collided;
+}
 function formatTime(ms) {
   const minutes = Math.floor(ms / 60000);
   const seconds = Math.floor(ms / 1000) % 60;
@@ -484,14 +526,6 @@ function finishRace() {
   }
   message.innerHTML = `ФИНИШ<br><span>${formatTime(elapsed)}</span>`;
   message.hidden = false;
-  if (raceRoom && raceToken && !localFinishSent) {
-    localFinishSent = true;
-    fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap }),
-    }).catch(() => {});
-  }
 }
 
 function tick(now) {
@@ -510,7 +544,6 @@ function tick(now) {
     car.speed = THREE.MathUtils.clamp(car.speed, 0, 23);
     const steering = Number(controls.right) - Number(controls.left);
     car.steering = THREE.MathUtils.damp(car.steering, steering, 9, dt);
-    const previousRouteDistance = routeDistance;
     const steeringGrip = Math.min(1, car.speed / 4) * grip;
     const yawInput = -car.steering * steeringGrip * (1.25 + car.speed * 0.05) * dt;
     heading = normalizeAngle(heading + yawInput - car.lateralSpeed * 0.018 * dt);
@@ -520,11 +553,17 @@ function tick(now) {
     car.lateralSpeed *= Math.exp(-(wet ? 0.7 : 3.8) * grip * dt);
     playerCar.position.x += Math.cos(heading) * movement - Math.sin(heading) * car.lateralSpeed * dt;
     playerCar.position.y += Math.sin(heading) * movement + Math.cos(heading) * car.lateralSpeed * dt;
+    car.heading = heading;
+    resolveMapCollisions(playerCar);
     const nearest = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
-    let projectedDistance = nearest.routeDistance
+    const projectedDistance = nearest.routeDistance
       + Math.round((routeDistance - nearest.routeDistance) / routeMetrics.length) * routeMetrics.length;
     if (nearest.distance <= 7 && projectedDistance >= routeDistance - 1 && projectedDistance <= routeDistance + movement * 1.5) {
-      routeDistance = Math.max(routeDistance, projectedDistance);
+      const lapBase = (lap - 1) * routeMetrics.length;
+      const nextGateDistance = nextCheckpoint < Math.floor(routeMetrics.length / checkpointSpacing)
+        ? lapBase + (nextCheckpoint + 1) * checkpointSpacing
+        : lapBase + routeMetrics.length;
+      routeDistance = Math.max(routeDistance, Math.min(projectedDistance, nextGateDistance));
     }
     const nearestAfterMove = nearestRoutePoint(playerCar.position.x, playerCar.position.y);
     const point = routePoint(nearestAfterMove.routeDistance);
@@ -541,31 +580,47 @@ function tick(now) {
     car.heading = heading;
     playerCar.position.z = 0.7;
     playerCar.rotation.z = heading - Math.PI / 2;
+    const previousPosition = playerCar.userData.previousPosition || playerCar.position.clone();
+    const checkpointCount = Math.floor(routeMetrics.length / checkpointSpacing);
+    for (let checks = 0; checks < 2; checks++) {
+      const gateDistance = nextCheckpoint < checkpointCount ? (nextCheckpoint + 1) * checkpointSpacing : 0;
+      const gate = routePoint(gateDistance);
+      const before = (previousPosition.x - gate.x) * gate.dx + (previousPosition.y - gate.y) * gate.dy;
+      const after = (playerCar.position.x - gate.x) * gate.dx + (playerCar.position.y - gate.y) * gate.dy;
+      if (before >= 0 || after < 0 || after - before < 1e-6) break;
+      const fraction = -before / (after - before);
+      const crossingX = previousPosition.x + (playerCar.position.x - previousPosition.x) * fraction;
+      const crossingY = previousPosition.y + (playerCar.position.y - previousPosition.y) * fraction;
+      const lateral = (crossingX - gate.x) * -gate.dy + (crossingY - gate.y) * gate.dx;
+      if (Math.abs(lateral) > 8) break;
+      if (nextCheckpoint < checkpointCount) nextCheckpoint++;
+      else {
+        lapTimes.push(elapsed - lapStartedAt);
+        lapStartedAt = elapsed;
+        lap++;
+        nextCheckpoint = 0;
+        if (lap > raceLaps) finishRace();
+      }
+    }
+    playerCar.userData.previousPosition = playerCar.position.clone();
     speed = car.speed;
     playerCar.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.speed * dt / 0.4; });
     playerCar.userData.steeredWheels.forEach((pivot) => { pivot.rotation.z = -car.steering * 0.38; });
 
-    const startX = route[0][0], startY = route[0][1];
-    const startTangent = routePoint(0);
-    const gateSide = (playerCar.position.x - startX) * startTangent.dx
-      + (playerCar.position.y - startY) * startTangent.dy;
-    const gateOffset = (playerCar.position.x - startX) * -startTangent.dy
-      + (playerCar.position.y - startY) * startTangent.dx;
-    if (gateSide > 5 && routeDistance > 8) startGateArmed = true;
-    if (startGateArmed && previousStartGateSide < 0 && gateSide >= 0 && Math.abs(gateOffset) <= 6.5) {
-      lapTimes.push(elapsed - lapStartedAt);
-      lapStartedAt = elapsed;
-      lap += 1;
-      startGateArmed = false;
-      if (lap > raceLaps) finishRace();
-    }
-    previousStartGateSide = gateSide;
-
     cars.forEach((car) => {
       if (car === playerCar) return;
+       const age = Math.min(0.22, Math.max(0, (now - (car.userData.networkUpdatedAt || now)) / 1000));
+       const networkHeading = car.userData.networkHeading ?? car.userData.heading ?? 0;
+       const targetX = (car.userData.networkX ?? car.position.x) + Math.cos(networkHeading) * car.userData.speed * age;
+       const targetY = (car.userData.networkY ?? car.position.y) + Math.sin(networkHeading) * car.userData.speed * age;
+       car.position.x = THREE.MathUtils.damp(car.position.x, targetX, 12, dt);
+       car.position.y = THREE.MathUtils.damp(car.position.y, targetY, 12, dt);
+       const renderHeading = car.userData.renderHeading ?? networkHeading;
+       car.userData.renderHeading = normalizeAngle(renderHeading + normalizeAngle(networkHeading - renderHeading) * (1 - Math.exp(-dt * 12)));
+       car.rotation.z = car.userData.renderHeading - Math.PI / 2;
        car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
        if (carCollision(playerCar, car)) {
-          routeDistance = Math.max(previousRouteDistance, routeDistance - movement * 0.5);
+           routeDistance = Math.max(0, routeDistance - movement * 0.5);
        }
     });
     localPlayer.position = routeDistance;
@@ -573,19 +628,32 @@ function tick(now) {
     localPlayer.y = playerCar.position.y;
     localPlayer.heading = heading;
     localPlayer.speed = car.speed;
-    if (raceRoom && raceToken && now - lastStateSent > 150) {
+    if (raceRoom && raceToken && !statePostInFlight && now - lastStateSent > 150) {
       lastStateSent = now;
+      statePostInFlight = true;
       const completedLaps = Math.max(0, lap - 1);
       const payload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering, completedLaps, crossedLap: completedLaps > (raceRoom.conditionLap || 0) };
-      if (raceFinished && !localFinishSent) {
-        payload.finished = true;
-        payload.elapsed = elapsed;
-        payload.bestLap = Math.min(...lapTimes);
-        localFinishSent = true;
-      }
-      fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).catch(() => {});
+      fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+        .catch(() => {})
+        .finally(() => { statePostInFlight = false; });
     }
     updateHud();
+  }
+
+  if (raceFinished && raceRoom && raceToken && !localFinishSent && !statePostInFlight && now - lastStateSent > 150) {
+    lastStateSent = now;
+    statePostInFlight = true;
+    const bestLap = lapTimes.length ? Math.min(...lapTimes) : elapsed;
+    fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap }),
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const data = await response.json();
+      const me = data.room?.players?.find((player) => player.token === raceToken);
+      if (me?.finished) localFinishSent = true;
+    }).catch(() => {}).finally(() => { statePostInFlight = false; });
   }
 
   const targetPosition = new THREE.Vector3(playerCar.position.x, playerCar.position.y, 29);

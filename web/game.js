@@ -62,7 +62,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=race-lobby-4").catch((error) => {
+    raceModulePromise = import("/race.js?v=race-anti-cheat-smoothing-5").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -304,7 +304,7 @@ function startRacePolling() {
       window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
     } catch { /* transient network errors are retried on the next poll */ }
     finally { racePollInFlight = false; }
-  }, 1000);
+  }, 180);
 }
 async function continueRace() {
   if (!raceRoom || !raceToken) return;

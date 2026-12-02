@@ -22,6 +22,68 @@ rooms: dict[str, "Room"] = {}
 rooms_lock = threading.Lock()
 races: dict[str, "RaceRoom"] = {}
 
+RACE_ROUTE = [
+    (-31, -40), (-15, -40), (5, -40), (28, -40), (45, -38), (55, -30),
+    (59, -20), (55, -9), (46, -3), (38, 1), (34, 9), (36, 16), (43, 21),
+    (53, 25), (60, 33), (60, 43), (53, 50), (42, 53), (30, 52), (21, 47),
+    (14, 39), (8, 31), (-1, 29), (-12, 33), (-21, 43), (-31, 50), (-43, 51),
+    (-53, 45), (-59, 36), (-59, 25), (-53, 16), (-43, 10), (-35, 4),
+    (-33, -4), (-38, -11), (-47, -16), (-57, -23), (-61, -32), (-57, -39),
+    (-48, -40),
+]
+RACE_CHECKPOINT_SPACING = 14.0
+
+
+def race_route_metrics() -> tuple[list[tuple[float, float, float, float, float]], float]:
+    segments = []
+    distance = 0.0
+    for index, start in enumerate(RACE_ROUTE):
+        end = RACE_ROUTE[(index + 1) % len(RACE_ROUTE)]
+        length = math.hypot(end[0] - start[0], end[1] - start[1])
+        segments.append((distance, length, start[0], start[1], end[0], end[1]))
+        distance += length
+    return segments, distance
+
+
+RACE_SEGMENTS, RACE_ROUTE_LENGTH = race_route_metrics()
+RACE_CHECKPOINT_COUNT = int(RACE_ROUTE_LENGTH // RACE_CHECKPOINT_SPACING)
+
+
+def race_route_point(distance: float) -> tuple[float, float, float, float]:
+    distance %= RACE_ROUTE_LENGTH
+    for start_distance, length, ax, ay, bx, by in RACE_SEGMENTS:
+        if distance <= start_distance + length:
+            progress = (distance - start_distance) / length
+            dx, dy = (bx - ax) / length, (by - ay) / length
+            return ax + (bx - ax) * progress, ay + (by - ay) * progress, dx, dy
+    return *RACE_ROUTE[0], 1.0, 0.0
+
+
+def crossed_race_gate(previous: tuple[float, float], current: tuple[float, float], distance: float) -> bool:
+    gx, gy, dx, dy = race_route_point(distance)
+    before = (previous[0] - gx) * dx + (previous[1] - gy) * dy
+    after = (current[0] - gx) * dx + (current[1] - gy) * dy
+    if before >= 0 or after < 0 or after - before < 1e-6:
+        return False
+    fraction = -before / (after - before)
+    crossing_x = previous[0] + (current[0] - previous[0]) * fraction
+    crossing_y = previous[1] + (current[1] - previous[1]) * fraction
+    lateral_offset = (crossing_x - gx) * -dy + (crossing_y - gy) * dx
+    return abs(lateral_offset) <= 8.0
+
+
+def nearest_race_route_distance(x: float, y: float) -> tuple[float, float]:
+    best_distance = float("inf")
+    best_route_distance = 0.0
+    for start, length, ax, ay, bx, by in RACE_SEGMENTS:
+        dx, dy = bx - ax, by - ay
+        progress = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (length * length)))
+        distance = math.hypot(x - (ax + dx * progress), y - (ay + dy * progress))
+        if distance < best_distance:
+            best_distance = distance
+            best_route_distance = start + length * progress
+    return best_distance, best_route_distance
+
 
 @dataclass
 class Player:
@@ -58,6 +120,11 @@ class RacePlayer:
     elapsed: float | None = None
     best_lap: float | None = None
     ready: bool = False
+    next_checkpoint: int = 0
+    completed_laps: int = 0
+    last_state_x: float | None = None
+    last_state_y: float | None = None
+    last_state_at: float = 0.0
 
 
 @dataclass
@@ -120,6 +187,8 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
                 "finished": player.finished,
                 "elapsed": player.elapsed,
                 "ready": player.ready,
+                "checkpoint": player.next_checkpoint,
+                "completedLaps": player.completed_laps,
             }
             for index, player in enumerate(room.players)
         ],
@@ -303,13 +372,53 @@ def update_race_state(code: str):
             return jsonify({"error": "Игрок не найден"}), 403
         if not room.started or room.closed or player.finished:
             return jsonify({"room": race_room_view(room, token)})
-        player.position = max(0.0, min(values["position"], 100000.0))
-        player.x = max(-1000.0, min(values["x"], 1000.0))
-        player.y = max(-1000.0, min(values["y"], 1000.0))
+        x = max(-1000.0, min(values["x"], 1000.0))
+        y = max(-1000.0, min(values["y"], 1000.0))
+        now = time.monotonic()
+        if player.last_state_x is None or player.last_state_y is None:
+            if math.hypot(x - RACE_ROUTE[0][0], y - RACE_ROUTE[0][1]) > 20.0:
+                return jsonify({"error": "Автомобиль должен стартовать с линии старта"}), 400
+            player.last_state_x, player.last_state_y = x, y
+        else:
+            state_delta = max(0.0, min(now - player.last_state_at, 2.0))
+            max_travel = 32.0 * state_delta + 3.5
+            if math.hypot(x - player.last_state_x, y - player.last_state_y) > max_travel:
+                return jsonify({"error": "Слишком быстрое перемещение автомобиля"}), 400
+
+            previous = (player.last_state_x, player.last_state_y)
+            current = (x, y)
+            # Each gate is accepted only in route order and only when the car
+            # physically crosses it in the driving direction.
+            for _ in range(2):
+                if player.next_checkpoint < RACE_CHECKPOINT_COUNT:
+                    gate_distance = (player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING
+                    if not crossed_race_gate(previous, current, gate_distance):
+                        break
+                    player.next_checkpoint += 1
+                else:
+                    if not crossed_race_gate(previous, current, 0.0):
+                        break
+                    player.completed_laps += 1
+                    player.next_checkpoint = 0
+
+            nearest_distance, nearest_route_distance = nearest_race_route_distance(x, y)
+            lap_base = player.completed_laps * RACE_ROUTE_LENGTH
+            gate_progress = lap_base + min(player.next_checkpoint * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH)
+            route_progress = nearest_route_distance + round((gate_progress - nearest_route_distance) / RACE_ROUTE_LENGTH) * RACE_ROUTE_LENGTH
+            progress_start = lap_base + player.next_checkpoint * RACE_CHECKPOINT_SPACING
+            progress_end = lap_base + min((player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH) + 2.5
+            if nearest_distance > 8.5 or not progress_start - 2.5 <= route_progress <= progress_end:
+                return jsonify({"error": "Автомобиль должен следовать по трассе"}), 400
+            lap_progress = max(0.0, route_progress - lap_base)
+            player.position = lap_base + min(lap_progress, RACE_ROUTE_LENGTH)
+            player.last_state_x, player.last_state_y = current
+        player.last_state_at = now
+        player.x = x
+        player.y = y
         player.heading = values["heading"]
         player.speed = max(-100.0, min(values["speed"], 100.0))
         player.steering = max(-1.0, min(values["steering"], 1.0))
-        if payload.get("finished"):
+        if payload.get("finished") and player.completed_laps >= room.laps:
             try:
                 elapsed = max(0.0, float(payload.get("elapsed", 0)))
             except (TypeError, ValueError):
@@ -362,6 +471,11 @@ def ready_race(code: str):
                 current.elapsed = None
                 current.best_lap = None
                 current.ready = False
+                current.next_checkpoint = 0
+                current.completed_laps = 0
+                current.last_state_x = None
+                current.last_state_y = None
+                current.last_state_at = 0.0
             room.time_of_day = room.start_time_of_day
             room.weather = room.start_weather
             room.condition_lap = 0
