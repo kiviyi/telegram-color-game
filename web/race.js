@@ -48,6 +48,7 @@ let lastStateSent = 0;
 let statePostInFlight = false;
 let latestStatePayload = null;
 let remoteStateQueue = new Map();
+let stateSequence = 0;
 let raceFinished = false;
 let localFinishSent = false;
 let pendingRaceSession = null;
@@ -284,6 +285,7 @@ function setRaceSession({ room, token }) {
     remoteStateQueue = new Map();
     playerCar = cars[room.players.findIndex((player) => player.token === token)];
     localPlayer = current;
+    stateSequence = 0;
     if (room.round === 1 || rosterChanged) applyConditions(room.timeOfDay === "night", room.weather === "rain");
     resetRace(room.started);
   }
@@ -305,18 +307,22 @@ function updateRaceRoom(room, token) {
   applyConditions(room.timeOfDay === "night", room.weather === "rain");
   renderLeaderboard(room);
   document.querySelector("#race-lap").textContent = `${Math.min(lap, raceLaps)} / ${raceLaps}`;
-  const otherPlayers = room.players.filter((player) => player.token !== token);
+  const otherPlayers = room.players.filter((player) => player.number !== me.number);
   otherPlayers.forEach((remote) => {
     const car = cars[remote.number - 1];
     if (!car) return;
-      const snapshots = remoteStateQueue.get(remote.number) || [];
+      const snapshot = remoteStateQueue.get(remote.number);
       const stamp = performance.now();
-      const last = snapshots[snapshots.length - 1];
-      if (!last || Math.hypot(remote.x - last.x, remote.y - last.y) > 0.015 || normalizeAngle(remote.heading - last.heading) !== 0) {
-        snapshots.push({ x: remote.x, y: remote.y, heading: remote.heading, speed: remote.speed, steering: remote.steering || 0, time: stamp });
-        if (snapshots.length > 12) snapshots.splice(0, snapshots.length - 12);
+      const sequence = Number(remote.stateSequence ?? -1);
+      if (!snapshot || sequence > snapshot.sequence) {
+        const age = snapshot ? Math.max(0.001, (stamp - snapshot.time) / 1000) : 0;
+        const measuredSpeed = snapshot ? Math.hypot(remote.x - snapshot.x, remote.y - snapshot.y) / age : Math.abs(remote.speed);
+        remoteStateQueue.set(remote.number, {
+          x: remote.x, y: remote.y, heading: remote.heading,
+          speed: Math.sign(remote.speed || 1) * Math.min(26, measuredSpeed), steering: remote.steering || 0,
+          sequence, time: stamp,
+        });
       }
-      remoteStateQueue.set(remote.number, snapshots);
       car.visible = true;
       car.userData.speed = remote.speed;
       car.userData.heading = remote.heading;
@@ -479,14 +485,11 @@ function carCollision(a, b) {
   // Only the local car is authoritative on this client. Keep the remote
   // snapshot untouched so network interpolation never has to undo collision
   // corrections made by the other player's renderer.
-  const now = performance.now();
-  if (a.userData.collisionWith !== b.uuid || now - (a.userData.lastCollisionCorrection || 0) > 120) {
-    const correction = Math.min(smallestOverlap * 0.2 + 0.001, 0.12);
-    a.position.addScaledVector(collisionNormal, correction);
-    a.userData.speed *= 0.78;
-    a.userData.collisionWith = b.uuid;
-    a.userData.lastCollisionCorrection = now;
-  }
+  const correction = Math.min(smallestOverlap + 0.002, 0.35);
+  a.position.addScaledVector(collisionNormal, correction);
+  const normalSpeed = a.userData.speed * (Math.cos(a.userData.heading || 0) * collisionNormal.x + Math.sin(a.userData.heading || 0) * collisionNormal.y);
+  if (normalSpeed < 0) a.userData.speed -= normalSpeed * 1.35;
+  a.userData.speed *= 0.94;
   a.visible = true;
   return true;
 }
@@ -626,25 +629,22 @@ function tick(now) {
 
     cars.forEach((car) => {
       if (car === playerCar) return;
-       const snapshots = remoteStateQueue.get(car.userData.playerNumber) || [];
-       const renderAt = now - 50;
-       while (snapshots.length > 2 && snapshots[1].time <= renderAt) snapshots.shift();
-       const first = snapshots[0];
-       const second = snapshots[1];
-       if (first) {
-         const t = second ? THREE.MathUtils.clamp((renderAt - first.time) / Math.max(1, second.time - first.time), 0, 1) : 1;
-         const extrapolation = second ? 0 : THREE.MathUtils.clamp((renderAt - first.time) / 1000, 0, 0.08);
-         const targetX = second ? THREE.MathUtils.lerp(first.x, second.x, t) : first.x + Math.cos(first.heading) * first.speed * extrapolation;
-         const targetY = second ? THREE.MathUtils.lerp(first.y, second.y, t) : first.y + Math.sin(first.heading) * first.speed * extrapolation;
-         const targetHeading = second ? normalizeAngle(first.heading + normalizeAngle(second.heading - first.heading) * t) : first.heading;
+       const snapshot = remoteStateQueue.get(car.userData.playerNumber);
+       if (snapshot) {
+         const extrapolation = THREE.MathUtils.clamp((now - snapshot.time) / 1000, 0, 0.06);
+         const targetX = snapshot.x + Math.cos(snapshot.heading) * snapshot.speed * extrapolation;
+         const targetY = snapshot.y + Math.sin(snapshot.heading) * snapshot.speed * extrapolation;
+         const targetHeading = snapshot.heading;
          if (!car.userData.networkInitialized) {
            car.position.set(targetX, targetY, 0.7);
            car.userData.renderHeading = targetHeading;
            car.userData.networkInitialized = true;
          } else {
-           car.position.x = THREE.MathUtils.damp(car.position.x, targetX, 18, dt);
-           car.position.y = THREE.MathUtils.damp(car.position.y, targetY, 18, dt);
-           car.userData.renderHeading = normalizeAngle(car.userData.renderHeading + normalizeAngle(targetHeading - car.userData.renderHeading) * (1 - Math.exp(-dt * 18)));
+           const error = Math.hypot(targetX - car.position.x, targetY - car.position.y);
+           const blend = error > 3 ? 1 : 1 - Math.exp(-dt * 30);
+           car.position.x += (targetX - car.position.x) * blend;
+           car.position.y += (targetY - car.position.y) * blend;
+           car.userData.renderHeading = normalizeAngle(car.userData.renderHeading + normalizeAngle(targetHeading - car.userData.renderHeading) * (1 - Math.exp(-dt * 28)));
          }
        }
        car.visible = true;
@@ -665,7 +665,7 @@ function tick(now) {
     if (raceRoom && raceToken && now - lastStateSent > 33) {
       lastStateSent = now;
       const completedLaps = Math.max(0, lap - 1);
-      const payload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering, completedLaps, crossedLap: completedLaps > (raceRoom.conditionLap || 0) };
+      const payload = { playerToken: raceToken, sequence: ++stateSequence, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering, completedLaps, crossedLap: completedLaps > (raceRoom.conditionLap || 0) };
       latestStatePayload = payload;
       flushRaceState();
     }
@@ -675,7 +675,7 @@ function tick(now) {
   if (raceFinished && raceRoom && raceToken && !localFinishSent && now - lastStateSent > 33) {
     lastStateSent = now;
     const bestLap = lapTimes.length ? Math.min(...lapTimes) : elapsed;
-    latestStatePayload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap };
+    latestStatePayload = { playerToken: raceToken, sequence: ++stateSequence, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap };
     flushRaceState(true);
   }
 
@@ -696,8 +696,9 @@ function flushRaceState(isFinish = false) {
       body: JSON.stringify(payload),
     }).then(async (response) => {
       if (!response.ok) return;
+      const data = await response.json();
+      if (data.room) window.dispatchEvent(new CustomEvent("race:state-snapshot", { detail: data.room }));
       if (isFinish) {
-        const data = await response.json();
         const me = data.room?.players?.find((player) => player.token === raceToken);
         if (me?.finished) localFinishSent = true;
       }

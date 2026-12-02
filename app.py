@@ -141,6 +141,7 @@ class RacePlayer:
     last_state_x: float | None = None
     last_state_y: float | None = None
     last_state_at: float = 0.0
+    state_sequence: int = -1
 
 
 @dataclass
@@ -205,6 +206,7 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
                 "ready": player.ready,
                 "checkpoint": player.next_checkpoint,
                 "completedLaps": player.completed_laps,
+                "stateSequence": player.state_sequence,
             }
             for index, player in enumerate(room.players)
         ],
@@ -392,6 +394,12 @@ def update_race_state(code: str):
             return jsonify({"error": "Игрок не найден"}), 403
         if not room.started or room.closed or player.finished:
             return jsonify({"room": race_room_view(room, token)})
+        try:
+            sequence = int(payload.get("sequence", player.state_sequence + 1))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Некорректный номер состояния"}), 400
+        if sequence <= player.state_sequence:
+            return jsonify({"room": race_room_view(room, token), "stale": True})
         x = max(-1000.0, min(values["x"], 1000.0))
         y = max(-1000.0, min(values["y"], 1000.0))
         now = time.monotonic()
@@ -428,10 +436,9 @@ def update_race_state(code: str):
                 route_progress = nearest_route_distance + round((gate_progress - nearest_route_distance) / RACE_ROUTE_LENGTH) * RACE_ROUTE_LENGTH
                 progress_start = lap_base + player.next_checkpoint * RACE_CHECKPOINT_SPACING
                 progress_end = lap_base + min((player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH) + 2.5
-                if not progress_start - 2.5 <= route_progress <= progress_end:
-                    return jsonify({"error": "Автомобиль должен следовать по трассе"}), 400
-                lap_progress = max(0.0, route_progress - lap_base)
-                player.position = lap_base + min(lap_progress, RACE_ROUTE_LENGTH)
+                if progress_start - 2.5 <= route_progress <= progress_end:
+                    lap_progress = max(0.0, route_progress - lap_base)
+                    player.position = lap_base + min(lap_progress, RACE_ROUTE_LENGTH)
             player.last_state_x, player.last_state_y = current
         player.last_state_at = now
         player.x = x
@@ -439,6 +446,7 @@ def update_race_state(code: str):
         player.heading = values["heading"]
         player.speed = max(-100.0, min(values["speed"], 100.0))
         player.steering = max(-1.0, min(values["steering"], 1.0))
+        player.state_sequence = sequence
         if payload.get("finished") and player.completed_laps >= room.laps:
             try:
                 elapsed = max(0.0, float(payload.get("elapsed", 0)))
@@ -495,6 +503,7 @@ def ready_race(code: str):
                 current.last_state_x = None
                 current.last_state_y = None
                 current.last_state_at = 0.0
+                current.state_sequence = -1
             room.time_of_day = room.start_time_of_day
             room.weather = room.start_weather
             room.condition_lap = 0

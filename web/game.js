@@ -62,7 +62,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=race-network-buffer-7").catch((error) => {
+    raceModulePromise = import("/race.js?v=race-state-snapshot-9").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -296,7 +296,9 @@ function startRacePolling() {
         if (response.status === 404 || response.status === 403) window.dispatchEvent(new Event("race:closed"));
         return;
       }
-      raceRoom = (await response.json()).room;
+      const nextRoom = (await response.json()).room;
+      if (Number(nextRoom.revision || 0) < Number(raceRoom.revision || 0)) return;
+      raceRoom = nextRoom;
       if (raceRoom.conditionLap > raceConditionLap) {
         raceConditionLap = raceRoom.conditionLap;
         window.dispatchEvent(new CustomEvent("race:conditions-changed", { detail: raceRoom }));
@@ -304,8 +306,18 @@ function startRacePolling() {
       window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
     } catch { /* transient network errors are retried on the next poll */ }
     finally { racePollInFlight = false; }
-  }, 33);
+  }, 250);
 }
+window.addEventListener("race:state-snapshot", (event) => {
+  const nextRoom = event.detail;
+  if (!raceRoom || nextRoom.code !== raceRoom.code || Number(nextRoom.revision || 0) < Number(raceRoom.revision || 0)) return;
+  raceRoom = nextRoom;
+  if (raceRoom.conditionLap > raceConditionLap) {
+    raceConditionLap = raceRoom.conditionLap;
+    window.dispatchEvent(new CustomEvent("race:conditions-changed", { detail: raceRoom }));
+  }
+  window.dispatchEvent(new CustomEvent("race:room-update", { detail: { room: raceRoom, token: raceToken } }));
+});
 async function continueRace() {
   if (!raceRoom || !raceToken) return;
   await sendRace(`/api/races/${encodeURIComponent(raceRoom.code)}/ready`, "POST", { playerToken: raceToken }, (data) => {
