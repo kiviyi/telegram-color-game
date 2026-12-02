@@ -62,7 +62,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=race-anti-cheat-smoothing-6").catch((error) => {
+    raceModulePromise = import("/race.js?v=race-network-buffer-7").catch((error) => {
       raceModulePromise = null;
       throw error;
     });

@@ -46,6 +46,8 @@ let raceLaps = 3;
 let localPlayer = null;
 let lastStateSent = 0;
 let statePostInFlight = false;
+let latestStatePayload = null;
+let remoteStateQueue = new Map();
 let raceFinished = false;
 let localFinishSent = false;
 let pendingRaceSession = null;
@@ -198,15 +200,16 @@ new GLTFLoader().load("/assets/race-track.glb?v=car-models-5", (gltf) => {
     if (name.includes("wide sculpted asphalt circuit")) object.position.y -= 0.08;
     if (name.includes("inner painted edge") || name.includes("outer painted edge")) object.position.y += 0.04;
     object.renderOrder = name.includes("painted edge") ? 2 : 1;
-    // The road and painted markings are driveable surfaces, not obstacles.
-    if (/racer|wide sculpted asphalt|race grounds|infield lawn|painted edge|apex kerb|starting grid|start finish line/.test(name)) return;
+    // Kerbs are solid obstacles; road, ground and painted markings are not.
+    if (/racer|wide sculpted asphalt|race grounds|infield lawn|painted edge|starting grid|start finish line/.test(name)) return;
     object.geometry.computeBoundingBox();
     const bounds = new THREE.Box3().setFromObject(object);
     if (bounds.isEmpty() || bounds.max.z < -0.25 || bounds.min.z > 12) return;
     const size = bounds.getSize(new THREE.Vector3());
     const center = bounds.getCenter(new THREE.Vector3());
     if (size.x < 0.35 || size.y < 0.35 || size.x > 32 || size.y > 32) return;
-    mapColliders.push({ x: center.x, y: center.y, halfWidth: Math.max(0.22, size.x / 2), halfLength: Math.max(0.22, size.y / 2) });
+    const kerb = /(?:blue|red)[ -]white apex kerb/.test(name);
+    mapColliders.push({ x: center.x, y: center.y, halfWidth: Math.max(kerb ? 0.38 : 0.22, size.x / 2), halfLength: Math.max(kerb ? 0.38 : 0.22, size.y / 2) });
   });
   if (pendingRaceSession) setRaceSession(pendingRaceSession);
   track.traverse((object) => {
@@ -276,7 +279,9 @@ function setRaceSession({ room, token }) {
       prefix: index % 2 ? "Tangerine racer" : "Azure racer",
       color: carColors[index % carColors.length],
     }));
+    cars.forEach((car, index) => { car.userData.playerNumber = index + 1; });
     cars.forEach((car) => scene.add(car));
+    remoteStateQueue = new Map();
     playerCar = cars[room.players.findIndex((player) => player.token === token)];
     localPlayer = current;
     if (room.round === 1 || rosterChanged) applyConditions(room.timeOfDay === "night", room.weather === "rain");
@@ -304,15 +309,15 @@ function updateRaceRoom(room, token) {
   otherPlayers.forEach((remote) => {
     const car = cars[remote.number - 1];
     if (!car) return;
-      if (!car.userData.networkInitialized) {
-        car.position.set(remote.x, remote.y, 0.7);
-        car.userData.renderHeading = remote.heading;
-        car.userData.networkInitialized = true;
+      const snapshots = remoteStateQueue.get(remote.number) || [];
+      const stamp = performance.now();
+      const last = snapshots[snapshots.length - 1];
+      if (!last || Math.hypot(remote.x - last.x, remote.y - last.y) > 0.015 || normalizeAngle(remote.heading - last.heading) !== 0) {
+        snapshots.push({ x: remote.x, y: remote.y, heading: remote.heading, speed: remote.speed, steering: remote.steering || 0, time: stamp });
+        if (snapshots.length > 12) snapshots.splice(0, snapshots.length - 12);
       }
-      car.userData.networkX = remote.x;
-      car.userData.networkY = remote.y;
-      car.userData.networkHeading = remote.heading;
-      car.userData.networkUpdatedAt = performance.now();
+      remoteStateQueue.set(remote.number, snapshots);
+      car.visible = true;
       car.userData.speed = remote.speed;
       car.userData.heading = remote.heading;
      car.userData.steering = remote.steering || 0;
@@ -468,13 +473,11 @@ function carCollision(a, b) {
       collisionNormal = axis.clone().multiplyScalar(signedDistance < 0 ? -1 : 1);
     }
   }
-  // The remote car is only a network snapshot on this client. Move only our
-  // own car; moving both creates a one-sided visual correction that can make
-  // the opponent jump off-screen until its next network update.
-  const correction = Math.min(smallestOverlap * 0.25, 0.18);
-  a.position.addScaledVector(collisionNormal, correction + 0.001);
+  // Only the local car is authoritative on this client. Keep the remote
+  // snapshot untouched so network interpolation never has to undo collision
+  // corrections made by the other player's renderer.
+  a.position.addScaledVector(collisionNormal, smallestOverlap + 0.001);
   const speedA = a.userData.speed;
-  // Slow the local car on contact without mutating the remote snapshot.
   a.userData.speed = Math.max(0, speedA * 0.72);
   return true;
 }
@@ -608,14 +611,30 @@ function tick(now) {
 
     cars.forEach((car) => {
       if (car === playerCar) return;
-       const age = Math.min(0.12, Math.max(0, (now - (car.userData.networkUpdatedAt || now)) / 1000));
-       const networkHeading = car.userData.networkHeading ?? car.userData.heading ?? 0;
-       const targetX = (car.userData.networkX ?? car.position.x) + Math.cos(networkHeading) * car.userData.speed * age;
-       const targetY = (car.userData.networkY ?? car.position.y) + Math.sin(networkHeading) * car.userData.speed * age;
-       car.position.x = THREE.MathUtils.damp(car.position.x, targetX, 24, dt);
-       car.position.y = THREE.MathUtils.damp(car.position.y, targetY, 24, dt);
-       const renderHeading = car.userData.renderHeading ?? networkHeading;
-       car.userData.renderHeading = normalizeAngle(renderHeading + normalizeAngle(networkHeading - renderHeading) * (1 - Math.exp(-dt * 24)));
+       const snapshots = remoteStateQueue.get(car.userData.playerNumber) || [];
+       const renderAt = now - 90;
+       while (snapshots.length > 2 && snapshots[1].time <= renderAt) snapshots.shift();
+       const first = snapshots[0];
+       const second = snapshots[1];
+       if (first) {
+         let t = second ? THREE.MathUtils.clamp((renderAt - first.time) / Math.max(1, second.time - first.time), 0, 1) : 1;
+         if (!second && now - first.time > 350) t = Math.min(1, (now - first.time - 350) / 1000);
+         const targetX = second ? THREE.MathUtils.lerp(first.x, second.x, t) : first.x + Math.cos(first.heading) * first.speed * t;
+         const targetY = second ? THREE.MathUtils.lerp(first.y, second.y, t) : first.y + Math.sin(first.heading) * first.speed * t;
+         const targetHeading = second ? normalizeAngle(first.heading + normalizeAngle(second.heading - first.heading) * t) : first.heading;
+         if (!car.userData.networkInitialized) {
+           car.position.set(targetX, targetY, 0.7);
+           car.userData.renderHeading = targetHeading;
+           car.userData.networkInitialized = true;
+         } else {
+           car.position.x = THREE.MathUtils.damp(car.position.x, targetX, 18, dt);
+           car.position.y = THREE.MathUtils.damp(car.position.y, targetY, 18, dt);
+           car.userData.renderHeading = normalizeAngle(car.userData.renderHeading + normalizeAngle(targetHeading - car.userData.renderHeading) * (1 - Math.exp(-dt * 18)));
+         }
+       }
+       car.visible = true;
+       car.position.z = 0.7;
+       const renderHeading = car.userData.renderHeading ?? car.userData.heading ?? 0;
        car.rotation.z = car.userData.renderHeading - Math.PI / 2;
        car.userData.wheels.forEach((wheel) => { wheel.rotation.x += car.userData.speed * dt / 0.4; });
        if (carCollision(playerCar, car)) {
@@ -627,40 +646,48 @@ function tick(now) {
     localPlayer.y = playerCar.position.y;
     localPlayer.heading = heading;
     localPlayer.speed = car.speed;
-    if (raceRoom && raceToken && !statePostInFlight && now - lastStateSent > 50) {
+    if (raceRoom && raceToken && now - lastStateSent > 33) {
       lastStateSent = now;
-      statePostInFlight = true;
       const completedLaps = Math.max(0, lap - 1);
       const payload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: car.speed, steering: car.steering, completedLaps, crossedLap: completedLaps > (raceRoom.conditionLap || 0) };
-      fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-        .then((response) => {
-          if (!response.ok) console.warn("Race state update rejected", response.status);
-        })
-        .catch(() => {})
-        .finally(() => { statePostInFlight = false; });
+      latestStatePayload = payload;
+      flushRaceState();
     }
     updateHud();
   }
 
-  if (raceFinished && raceRoom && raceToken && !localFinishSent && !statePostInFlight && now - lastStateSent > 50) {
+  if (raceFinished && raceRoom && raceToken && !localFinishSent && now - lastStateSent > 33) {
     lastStateSent = now;
-    statePostInFlight = true;
     const bestLap = lapTimes.length ? Math.min(...lapTimes) : elapsed;
-    fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap }),
-    }).then(async (response) => {
-      if (!response.ok) return;
-      const data = await response.json();
-      const me = data.room?.players?.find((player) => player.token === raceToken);
-      if (me?.finished) localFinishSent = true;
-    }).catch(() => {}).finally(() => { statePostInFlight = false; });
+    latestStatePayload = { playerToken: raceToken, position: routeDistance, x: playerCar.position.x, y: playerCar.position.y, heading, speed: 0, steering: 0, finished: true, elapsed, bestLap };
+    flushRaceState(true);
   }
 
   const targetPosition = new THREE.Vector3(playerCar.position.x, playerCar.position.y, 29);
   camera.position.lerp(targetPosition, 1 - Math.exp(-dt * 2.5));
   camera.lookAt(playerCar.position.x, playerCar.position.y, 0);
   if (active && frame++ % 2 === 0) renderer.render(scene, camera);
+}
+
+function flushRaceState(isFinish = false) {
+  if (statePostInFlight || !latestStatePayload || !raceRoom || !raceToken) return;
+  const payload = latestStatePayload;
+  latestStatePayload = null;
+  statePostInFlight = true;
+  fetch(`/api/races/${encodeURIComponent(raceRoom.code)}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (response) => {
+      if (!response.ok) return;
+      if (isFinish) {
+        const data = await response.json();
+        const me = data.room?.players?.find((player) => player.token === raceToken);
+        if (me?.finished) localFinishSent = true;
+      }
+    }).catch(() => {}).finally(() => {
+      statePostInFlight = false;
+      if (latestStatePayload) flushRaceState();
+    });
 }
 requestAnimationFrame(tick);

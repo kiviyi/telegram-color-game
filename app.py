@@ -407,30 +407,31 @@ def update_race_state(code: str):
 
             previous = (player.last_state_x, player.last_state_y)
             current = (x, y)
-            # Each gate is accepted only in route order and only when the car
-            # physically crosses it in the driving direction.
-            for _ in range(2):
-                if player.next_checkpoint < RACE_CHECKPOINT_COUNT:
-                    gate_distance = (player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING
-                    if not crossed_race_gate(previous, current, gate_distance):
-                        break
-                    player.next_checkpoint += 1
-                else:
-                    if not crossed_race_gate(previous, current, 0.0):
-                        break
-                    player.completed_laps += 1
-                    player.next_checkpoint = 0
-
             nearest_distance, nearest_route_distance = nearest_race_route_distance(x, y)
-            lap_base = player.completed_laps * RACE_ROUTE_LENGTH
-            gate_progress = lap_base + min(player.next_checkpoint * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH)
-            route_progress = nearest_route_distance + round((gate_progress - nearest_route_distance) / RACE_ROUTE_LENGTH) * RACE_ROUTE_LENGTH
-            progress_start = lap_base + player.next_checkpoint * RACE_CHECKPOINT_SPACING
-            progress_end = lap_base + min((player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH) + 2.5
-            if nearest_distance > 8.5 or not progress_start - 2.5 <= route_progress <= progress_end:
-                return jsonify({"error": "Автомобиль должен следовать по трассе"}), 400
-            lap_progress = max(0.0, route_progress - lap_base)
-            player.position = lap_base + min(lap_progress, RACE_ROUTE_LENGTH)
+            # Keep publishing cars that leave the track, but only award route
+            # progress and checkpoints while they are close to the circuit.
+            if nearest_distance <= 8.5:
+                for _ in range(2):
+                    if player.next_checkpoint < RACE_CHECKPOINT_COUNT:
+                        gate_distance = (player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING
+                        if not crossed_race_gate(previous, current, gate_distance):
+                            break
+                        player.next_checkpoint += 1
+                    else:
+                        if not crossed_race_gate(previous, current, 0.0):
+                            break
+                        player.completed_laps += 1
+                        player.next_checkpoint = 0
+
+                lap_base = player.completed_laps * RACE_ROUTE_LENGTH
+                gate_progress = lap_base + min(player.next_checkpoint * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH)
+                route_progress = nearest_route_distance + round((gate_progress - nearest_route_distance) / RACE_ROUTE_LENGTH) * RACE_ROUTE_LENGTH
+                progress_start = lap_base + player.next_checkpoint * RACE_CHECKPOINT_SPACING
+                progress_end = lap_base + min((player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH) + 2.5
+                if not progress_start - 2.5 <= route_progress <= progress_end:
+                    return jsonify({"error": "Автомобиль должен следовать по трассе"}), 400
+                lap_progress = max(0.0, route_progress - lap_base)
+                player.position = lap_base + min(lap_progress, RACE_ROUTE_LENGTH)
             player.last_state_x, player.last_state_y = current
         player.last_state_at = now
         player.x = x
