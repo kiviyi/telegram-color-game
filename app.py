@@ -987,6 +987,18 @@ def shooter_respawn(room: ShooterRoom, player: ShooterPlayer) -> None:
     shooter_add_event(room, "spawn", token=player.token, x=player.x, y=player.y, z=player.z)
 
 
+def shooter_finish_reload(player: ShooterPlayer, now: float) -> None:
+    if player.reload_until <= 0.0 or now < player.reload_until:
+        return
+    spec = SHOOTER_WEAPONS.get(player.weapon)
+    if spec is not None:
+        needed = max(0, int(spec["magazine"]) - player.ammo)
+        transferred = min(needed, player.reserve)
+        player.ammo += transferred
+        player.reserve -= transferred
+    player.reload_until = 0.0
+
+
 def shooter_damage(room: ShooterRoom, attacker: ShooterPlayer | None, victim: ShooterPlayer,
                    damage: float, weapon: str) -> None:
     if not victim.alive or damage <= 0:
@@ -1137,6 +1149,7 @@ def shooter_room_view(room: ShooterRoom, token: str, since_seq: int = 0) -> dict
             "weapon": player.weapon,
             "ammo": player.ammo,
             "reserve": player.reserve,
+            "reloadIn": max(0.0, player.reload_until - now),
             "grenades": dict(player.grenades),
             "kills": player.kills,
             "deaths": player.deaths,
@@ -1291,6 +1304,7 @@ def shooter_state(code: str):
             return jsonify({"error": "Игрок не найден"}), 403
 
         now = time.time()
+        shooter_finish_reload(player, now)
         try:
             player.x = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, float(payload.get("x", player.x))))
             player.y = max(-5.0, min(40.0, float(payload.get("y", player.y))))
@@ -1309,12 +1323,20 @@ def shooter_state(code: str):
                 weapon = str(event.get("weapon", ""))
                 if weapon in SHOOTER_WEAPONS:
                     player.weapon = weapon
+                    player.reload_until = 0.0
                     spec = SHOOTER_WEAPONS[weapon]
                     player.ammo = min(int(spec["magazine"]), int(payload.get("ammo", spec["magazine"])))
+            elif kind == "reload":
+                weapon = str(event.get("weapon", ""))
+                spec = SHOOTER_WEAPONS.get(weapon)
+                if (spec is not None and weapon == player.weapon and player.alive
+                        and player.reload_until <= now and player.ammo < int(spec["magazine"])
+                        and player.reserve > 0):
+                    player.reload_until = now + float(spec["reload"])
             elif kind == "shot":
                 weapon = event.get("weapon", player.weapon)
                 spec = SHOOTER_WEAPONS.get(weapon)
-                if spec is None:
+                if spec is None or player.reload_until > now:
                     continue
                 interval = 60.0 / spec["rpm"]
                 if now - player.last_shot < interval * 0.75:
@@ -1326,7 +1348,7 @@ def shooter_state(code: str):
             elif kind == "hit":
                 weapon = event.get("weapon", player.weapon)
                 spec = SHOOTER_WEAPONS.get(weapon)
-                if spec is None:
+                if spec is None or player.reload_until > now:
                     continue
                 if now - player.last_shot > 2.0 or not player.alive:
                     continue
@@ -1389,6 +1411,8 @@ def shooter_state(code: str):
 
         if not player.alive and now >= player.respawn_at:
             shooter_respawn(room, player)
+
+        shooter_finish_reload(player, now)
 
         shooter_update_bots(room, now)
 

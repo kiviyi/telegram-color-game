@@ -238,12 +238,8 @@ function gunMaterial(kind) {
 }
 
 function setWeaponModel(name) {
-  if (game.weaponGroup) {
-    while (game.weaponGroup.children.length > 2) {
-      const child = game.weaponGroup.children[2];
-      game.weaponGroup.remove(child);
-    }
-  }
+  if (game.weaponGroup && game.weaponModel) game.weaponGroup.remove(game.weaponModel);
+  game.weaponModel = null;
   const group = game.weaponGroup;
   if (!group) return;
   const body = game.assets.getObjectByName(`Weapon_${name}_Body`);
@@ -479,14 +475,12 @@ function reload() {
   if (game.reloading > 0 || game.ammo >= weapon.magazine || game.reserve <= 0) return;
   game.reloading = weapon.reload;
   game.reloadEnd = performance.now() + weapon.reload * 1000;
+  game.pending.push({ type: "reload", weapon: game.weapon });
+  updateWeaponHud();
 }
 
 function finishReload() {
-  const weapon = WEAPONS[game.weapon];
-  const needed = weapon.magazine - game.ammo;
-  const taken = Math.min(needed, game.reserve);
-  game.ammo += taken;
-  game.reserve -= taken;
+  // The server completes the reload and sends the authoritative ammo counts.
   updateWeaponHud();
 }
 
@@ -753,6 +747,10 @@ function syncRemotePlayers(players) {
         game.reserve = player.reserve;
         updateWeaponHud();
       }
+      if (typeof player.reloadIn === "number" && Math.abs(game.reloading - player.reloadIn) > 0.02) {
+        game.reloading = player.reloadIn;
+        updateWeaponHud();
+      }
       if (JSON.stringify(game.grenades) !== JSON.stringify(player.grenades)) {
         game.grenades = { ...player.grenades };
         updateWeaponHud();
@@ -973,9 +971,20 @@ function onKeyDown(event) {
   if (event.code === "KeyQ") switchWeapon(nextWeapon());
 }
 
+function onMouseWheel(event) {
+  if (!game.running || event.deltaY === 0) return;
+  event.preventDefault();
+  switchWeapon(event.deltaY > 0 ? nextWeapon() : previousWeapon());
+}
+
 function nextWeapon() {
   const names = Object.keys(WEAPONS);
   return names[(names.indexOf(game.weapon) + 1) % names.length];
+}
+
+function previousWeapon() {
+  const names = Object.keys(WEAPONS);
+  return names[(names.indexOf(game.weapon) - 1 + names.length) % names.length];
 }
 
 function onKeyUp(event) {
@@ -1282,6 +1291,7 @@ export async function startShooter(room, token) {
 
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("keyup", onKeyUp);
+  document.addEventListener("wheel", onMouseWheel, { passive: false });
   dom.canvas.addEventListener("click", onCanvasClick);
   dom.canvas.addEventListener("contextmenu", onContextMenu);
   dom.canvas.addEventListener("pointerdown", onPointerDown);
@@ -1305,6 +1315,7 @@ export function stopShooter() {
   game.running = false;
   document.removeEventListener("keydown", onKeyDown);
   document.removeEventListener("keyup", onKeyUp);
+  document.removeEventListener("wheel", onMouseWheel);
   dom.canvas.removeEventListener("click", onCanvasClick);
   dom.canvas.removeEventListener("contextmenu", onContextMenu);
   dom.canvas.removeEventListener("pointerdown", onPointerDown);
@@ -1320,7 +1331,16 @@ export function stopShooter() {
 }
 
 function onCanvasClick() {
-  dom.canvas.requestPointerLock();
+  try {
+    const request = dom.canvas.requestPointerLock();
+    if (request && typeof request.catch === "function") {
+      request.catch(() => {
+        pointerLocked = false;
+      });
+    }
+  } catch {
+    pointerLocked = false;
+  }
 }
 
 function onContextMenu(event) {
