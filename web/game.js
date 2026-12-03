@@ -22,6 +22,159 @@ let raceConditionLap = 0;
 let shooterRoom = null;
 let shooterToken = null;
 let shooterModulePromise = null;
+let party = null;
+let partyToken = null;
+let partyTimer = null;
+let partyJoining = false;
+let partySeenGame = "";
+const partyLobby = $("#party-lobby");
+
+function showParty() {
+  gameMenu.hidden = true;
+  lobby.hidden = true;
+  raceLobby.hidden = true;
+  $("#shooter-lobby").hidden = true;
+  partyLobby.hidden = false;
+  $("#back-to-menu").hidden = true;
+  $("#back-to-party").hidden = true;
+}
+function renderParty() {
+  if (!party) return;
+  $("#party-code").textContent = party.code;
+  $("#party-players").replaceChildren(...party.players.map((name) => {
+    const item = document.createElement("li");
+    item.textContent = name;
+    return item;
+  }));
+  $("#party-host-actions").hidden = !party.host;
+  $("#party-current").textContent = party.game ? `Сейчас играем: ${{ racing: "Гонки", shooter: "Шутер", "color-track": "Цветная дорожка" }[party.game]}` : "Ведущий выбирает игру.";
+  $("#back-to-party").hidden = !partyLobby.hidden;
+}
+async function partyRequest(path, body) {
+  const response = await fetch(api(path), { method: body === undefined ? "GET" : "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Не удалось связаться с компанией");
+  return data;
+}
+function rememberParty(data) {
+  party = data.party;
+  partyToken = data.playerToken;
+  partySeenGame = "";
+  sessionStorage.setItem("party-session", JSON.stringify({ code: party.code, playerToken: partyToken }));
+  showParty();
+  renderParty();
+  clearInterval(partyTimer);
+  partyTimer = setInterval(pollParty, 1200);
+}
+async function pollParty() {
+  if (!party || partyJoining) return;
+  try {
+    const response = await partyRequest(`/api/parties/${encodeURIComponent(party.code)}?playerToken=${encodeURIComponent(partyToken)}`);
+    if (!party || response.party.code !== party.code) return;
+    party = response.party;
+    renderParty();
+    if (party.gameCode && partySeenGame !== `${party.game}:${party.gameCode}`) await joinPartyGame();
+  } catch (error) {
+    if (error.message === "Компания не найдена" || error.message === "Участник не найден") {
+      clearInterval(partyTimer);
+      party = null;
+      partyToken = null;
+      sessionStorage.removeItem("party-session");
+      partyLobby.hidden = true;
+      gameMenu.hidden = false;
+    } else $("#party-status").textContent = error.message;
+  }
+}
+async function joinPartyGame() {
+  if (partyJoining || !party) return;
+  partyJoining = true;
+  const key = `${party.game}:${party.gameCode}`;
+  const code = encodeURIComponent(party.gameCode);
+  try {
+    if (party.game === "racing" && !$("#shooter").hidden) await leaveShooterRoom();
+    if (party.game === "shooter" && !$("#racing").hidden) await leaveRaceRoom();
+    if (party.game !== "color-track" && !game.hidden) await leaveGame();
+    if (party.game === "color-track" && !$("#racing").hidden) await leaveRaceRoom();
+    if (party.game === "color-track" && !$("#shooter").hidden) await leaveShooterRoom();
+    if (party.game === "racing") {
+      if (raceRoom?.code !== party.gameCode) await enterRaceRoom(await partyRequest(`/api/races/${code}/join`, {}));
+    } else if (party.game === "shooter") {
+      if (shooterRoom?.code !== party.gameCode) await enterShooterRoom(await partyRequest(`/api/shooter/rooms/${code}/join`, { playerName: sessionStorage.getItem("party-name") || "Игрок" }));
+    } else if (party.game === "color-track") {
+      if (room?.code !== party.gameCode) {
+        const data = await partyRequest(`/api/rooms/${code}/join`, {});
+        saveSession(data); render(data.room);
+      }
+    }
+    partySeenGame = key;
+    partyLobby.hidden = true;
+    $("#back-to-party").hidden = false;
+    $("#party-status").textContent = "";
+  } catch (error) {
+    $("#party-status").textContent = error.message;
+  } finally { partyJoining = false; }
+}
+async function partyExitGame() {
+  if (!$("#racing").hidden) await leaveRaceRoom();
+  else if (!$("#shooter").hidden) await leaveShooterRoom();
+  else if (!game.hidden) await leaveGame();
+  else { raceLobby.hidden = true; $("#shooter-lobby").hidden = true; lobby.hidden = true; }
+  showParty();
+  renderParty();
+}
+$("#back-to-party").addEventListener("click", partyExitGame);
+$("#party-create").addEventListener("click", async () => {
+  try {
+    const name = $("#party-name").value.trim() || "Игрок";
+    sessionStorage.setItem("party-name", name);
+    rememberParty(await partyRequest("/api/parties", { name }));
+  } catch (error) { $("#party-entry-status").textContent = error.message; }
+});
+$("#party-join").addEventListener("click", async () => {
+  try {
+    const name = $("#party-name").value.trim() || "Игрок";
+    sessionStorage.setItem("party-name", name);
+    rememberParty(await partyRequest(`/api/parties/${encodeURIComponent($("#party-join-code").value.trim())}/join`, { name }));
+  } catch (error) { $("#party-entry-status").textContent = error.message; }
+});
+$("#party-leave").addEventListener("click", async () => {
+  await partyExitGame();
+  if (party) await partyRequest(`/api/parties/${encodeURIComponent(party.code)}/leave`, { playerToken: partyToken }).catch(() => {});
+  clearInterval(partyTimer);
+  party = null;
+  partyToken = null;
+  sessionStorage.removeItem("party-session");
+  partyLobby.hidden = true;
+  gameMenu.hidden = false;
+});
+document.querySelectorAll("[data-party-game]").forEach((button) => button.addEventListener("click", () => {
+  if (!party?.host) return;
+  if (button.dataset.partyGame === "color-track" && party.players.length !== 2) {
+    $("#party-status").textContent = "Для цветной дорожки нужны ровно два игрока.";
+    return;
+  }
+  partyLobby.hidden = true;
+  $("#back-to-party").hidden = false;
+  if (button.dataset.partyGame === "racing") {
+    $("#race-player-count").value = party.players.length;
+    $("#race-bot-count").value = 0;
+    openRacing();
+  } else if (button.dataset.partyGame === "shooter") {
+    $("#shooter-player-count").value = Math.max(2, party.players.length);
+    $("#shooter-bot-count").value = 0;
+    $("#shooter-player-name").value = sessionStorage.getItem("party-name") || "Игрок";
+    openShooter();
+  } else openGame();
+}));
+async function publishPartyGame(gameName, data) {
+  if (!party?.host) return;
+  try {
+    const response = await partyRequest(`/api/parties/${encodeURIComponent(party.code)}/launch`, { playerToken: partyToken, game: gameName, gameCode: data.room.code, gameToken: data.playerToken });
+    party = response.party;
+    partySeenGame = `${party.game}:${party.gameCode}`;
+    renderParty();
+  } catch (error) { $("#party-status").textContent = error.message; }
+}
 
 $('.game-option.available[data-game="color-track"]').addEventListener("click", () => openGame());
 $('.game-option.available[data-game="racing"]').addEventListener("click", openRacing);
@@ -44,6 +197,7 @@ $("#back-to-menu").addEventListener("click", () => {
   lobby.hidden = true;
   status.hidden = true;
   $("#back-to-menu").hidden = true;
+  if (party) { showParty(); renderParty(); }
 });
 function openGame() {
   gameMenu.hidden = true;
@@ -75,6 +229,7 @@ window.addEventListener("race:closed", () => {
   raceLobby.hidden = true;
   gameMenu.hidden = false;
   $("#back-to-menu").hidden = true;
+  if (party) { showParty(); renderParty(); }
 });
 
 $("#show-create").addEventListener("click", () => switchMode("create"));
@@ -83,6 +238,7 @@ $("#create-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   await send("/api/rooms", "POST", { roomCode: $("#custom-room-code").value.trim(), tilesCount: Number($("#tiles-count").value), colorsCount: Number($("#colors-count").value) }, (data) => {
     saveSession(data); $("#created-code").textContent = data.room.code; $("#room-created").hidden = false; render(data.room);
+    publishPartyGame("color-track", data);
   });
 });
 $("#join-form").addEventListener("submit", async (event) => {
@@ -116,7 +272,7 @@ $("#race-create-form").addEventListener("submit", async (event) => {
     public: $("#race-public").checked,
     bots: Number($("#race-bot-count").value),
     botDifficulty: $("#race-bot-difficulty").value,
-  }, enterRaceRoom);
+  }, async (data) => { await enterRaceRoom(data); await publishPartyGame("racing", data); });
 });
 $("#race-join-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -184,7 +340,7 @@ $("#shooter-create-form").addEventListener("submit", async (event) => {
     map: $("#shooter-map").value,
     public: $("#shooter-public").checked,
     botDifficulty: $("#shooter-bot-difficulty").value,
-  }, enterShooterRoom);
+  }, async (data) => { await enterShooterRoom(data); await publishPartyGame("shooter", data); });
 });
 $("#shooter-join-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -249,6 +405,7 @@ async function leaveShooterRoom() {
   document.body.style.overflow = "";
   gameMenu.hidden = false;
   $("#back-to-menu").hidden = true;
+  if (party) { showParty(); renderParty(); }
 }
 window.addEventListener("shooter:closed", () => {
   shooterRoom = null;
@@ -263,6 +420,7 @@ window.addEventListener("shooter:closed", () => {
   gameMenu.hidden = false;
   $("#back-to-menu").hidden = true;
   $("#shooter-lobby-status").textContent = "Комната закрыта.";
+  if (party) { showParty(); renderParty(); }
 });
 
 async function sendRace(url, method, body, callback) {
@@ -271,7 +429,7 @@ async function sendRace(url, method, body, callback) {
     const response = await fetch(api(url), { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Ошибка сервера");
-    callback(data);
+    await callback(data);
   } catch (error) {
     message.textContent = error.message;
   }
@@ -491,6 +649,15 @@ async function leaveGame() {
   if (room) await send(`/api/rooms/${room.code}/leave`, "POST", { playerToken }, () => {});
   clearInterval(pollTimer); room = null; playerToken = null;
   sessionStorage.removeItem("color-track-session"); game.hidden = true; gameMenu.hidden = false; lobby.hidden = true; $("#back-to-menu").hidden = true; $("#victory").hidden = true; status.hidden = true; status.textContent = "Вы вышли из игры.";
+  if (party) { showParty(); renderParty(); }
+}
+
+const partySaved = JSON.parse(sessionStorage.getItem("party-session") || "null");
+if (partySaved) {
+  partyToken = partySaved.playerToken;
+  partyRequest(`/api/parties/${encodeURIComponent(partySaved.code)}?playerToken=${encodeURIComponent(partyToken)}`)
+    .then((data) => { party = data.party; partySeenGame = party.gameCode ? `${party.game}:${party.gameCode}` : ""; renderParty(); clearInterval(partyTimer); partyTimer = setInterval(pollParty, 1200); if (!sessionStorage.getItem("race-session") && !sessionStorage.getItem("shooter-session") && !sessionStorage.getItem("color-track-session")) showParty(); })
+    .catch(() => { party = null; partyToken = null; sessionStorage.removeItem("party-session"); });
 }
 
 const saved = JSON.parse(sessionStorage.getItem("color-track-session") || "null");

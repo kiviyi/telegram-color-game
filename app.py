@@ -24,6 +24,115 @@ race_revision_changed = threading.Condition(rooms_lock)
 race_stream_slots = threading.BoundedSemaphore(16)
 race_event_tickets: dict[str, tuple[str, str, float]] = {}
 races: dict[str, "RaceRoom"] = {}
+parties: dict[str, "Party"] = {}
+
+
+@dataclass
+class Party:
+    code: str
+    members: dict[str, str] = field(default_factory=dict)
+    host: str = ""
+    game: str = ""
+    game_code: str = ""
+    revision: int = 0
+    updated_at: float = field(default_factory=time.time)
+
+
+def party_view(party: Party, token: str) -> dict[str, Any]:
+    return {"code": party.code, "players": list(party.members.values()),
+            "host": token == party.host, "game": party.game,
+            "gameCode": party.game_code, "revision": party.revision}
+
+
+@app.post("/api/parties")
+def create_party():
+    name = str((request.get_json(silent=True) or {}).get("name", "")).strip()[:16] or "Игрок"
+    with rooms_lock:
+        code = make_code()
+        token = secrets.token_urlsafe(16)
+        party = Party(code, {token: name}, token)
+        parties[code] = party
+        return jsonify({"party": party_view(party, token), "playerToken": token}), 201
+
+
+@app.post("/api/parties/<code>/join")
+def join_party(code):
+    name = str((request.get_json(silent=True) or {}).get("name", "")).strip()[:16] or "Игрок"
+    with rooms_lock:
+        party = parties.get(code)
+        if party is None:
+            return jsonify({"error": "Компания не найдена"}), 404
+        if len(party.members) >= 8:
+            return jsonify({"error": "Компания заполнена"}), 409
+        token = secrets.token_urlsafe(16)
+        party.members[token] = name
+        party.revision += 1
+        party.updated_at = time.time()
+        return jsonify({"party": party_view(party, token), "playerToken": token})
+
+
+@app.get("/api/parties/<code>")
+def get_party(code):
+    token = request.args.get("playerToken", "")
+    with rooms_lock:
+        party = parties.get(code)
+        if party is None:
+            return jsonify({"error": "Компания не найдена"}), 404
+        if token not in party.members:
+            return jsonify({"error": "Участник не найден"}), 403
+        return jsonify({"party": party_view(party, token)})
+
+
+@app.post("/api/parties/<code>/launch")
+def launch_party(code):
+    payload = request.get_json(silent=True) or {}
+    token = payload.get("playerToken", "")
+    game_name = payload.get("game", "")
+    with rooms_lock:
+        party = parties.get(code)
+        if party is None:
+            return jsonify({"error": "Компания не найдена"}), 404
+        if party.host != token:
+            return jsonify({"error": "Игру выбирает ведущий"}), 403
+        if game_name not in ("color-track", "racing", "shooter"):
+            return jsonify({"error": "Неизвестная игра"}), 400
+        if game_name == "color-track" and len(party.members) != 2:
+            return jsonify({"error": "Для цветной дорожки нужны ровно два игрока"}), 409
+        game_code = str(payload.get("gameCode", ""))
+        if game_name == "color-track":
+            game_room = rooms.get(game_code)
+            valid = game_room is not None and any(p.token == payload.get("gameToken") for p in game_room.players)
+        elif game_name == "racing":
+            game_room = races.get(game_code)
+            valid = game_room is not None and game_room.max_players >= len(party.members) and any(p.token == payload.get("gameToken") for p in game_room.players)
+        else:
+            game_room = shooter_rooms.get(game_code)
+            valid = game_room is not None and game_room.max_players >= len(party.members) and any(p.token == payload.get("gameToken") for p in game_room.players)
+        if not valid:
+            return jsonify({"error": "Сначала создайте комнату для всей компании"}), 409
+        party.game = game_name
+        party.game_code = game_code
+        party.revision += 1
+        party.updated_at = time.time()
+        return jsonify({"party": party_view(party, token)})
+
+
+@app.post("/api/parties/<code>/leave")
+def leave_party(code):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        party = parties.get(code)
+        if party is None or token not in party.members:
+            return jsonify({"error": "Участник не найден"}), 403
+        del party.members[token]
+        if not party.members:
+            del parties[code]
+        else:
+            if party.host == token:
+                party.host = next(iter(party.members))
+            party.revision += 1
+            party.updated_at = time.time()
+        return jsonify({"ok": True})
 
 RACE_ROUTE = [
     (-31, -40), (-15, -40), (5, -40), (28, -40), (45, -38), (55, -30),
@@ -280,7 +389,7 @@ def update_race_bots(room: RaceRoom) -> None:
 def make_code() -> str:
     while True:
         code = f"{random.randint(0, 999999):06d}"
-        if code not in rooms and code not in races and code not in shooter_rooms:
+        if code not in rooms and code not in races and code not in shooter_rooms and code not in parties:
             return code
 
 

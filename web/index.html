@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#171923">
     <title>Игры с друзьями</title>
-    <link rel="stylesheet" href="/styles.css?v=maps-public-12">
-    <script src="/game.js?v=maps-public-12" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=party-13">
+    <script src="/game.js?v=party-13" defer></script>
     <script type="importmap">
       {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
     </script>
@@ -16,9 +16,17 @@
       <header class="page-head">
         <h1>Игры с друзьями</h1>
         <button id="back-to-menu" class="back-button" type="button" hidden>Все игры</button>
+        <button id="back-to-party" class="back-button" type="button" hidden>Компания</button>
       </header>
 
       <section id="game-menu" aria-labelledby="menu-title">
+        <div class="party-invite card">
+          <h2>Играть компанией</h2>
+          <p class="hint">Соберите друзей один раз и выбирайте игры вместе.</p>
+          <label>Ваше имя <input id="party-name" maxlength="16" placeholder="Игрок"></label>
+          <div class="party-actions"><button id="party-create" type="button">Создать компанию</button><input id="party-join-code" maxlength="6" inputmode="numeric" placeholder="Код компании" aria-label="Код компании"><button id="party-join" type="button">Войти</button></div>
+          <p id="party-entry-status" class="hint" role="status"></p>
+        </div>
         <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>3 доступны</span></div>
         <div class="game-list">
           <button class="game-option available" data-game="color-track" type="button">
@@ -45,6 +53,20 @@
             <span class="game-copy"><strong>Монополия</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
           </div>
         </div>
+      </section>
+
+      <section id="party-lobby" class="card" hidden aria-label="Компания">
+        <h2>Компания <span id="party-code" class="party-code"></span></h2>
+        <p class="hint">Отправьте код друзьям. Компания сохраняется при смене игры.</p>
+        <ul id="party-players"></ul>
+        <p id="party-current" class="hint" aria-live="polite"></p>
+        <div id="party-host-actions" hidden>
+          <p>Выберите следующую игру:</p>
+          <div class="party-actions"><button type="button" data-party-game="color-track">Цветная дорожка</button><button type="button" data-party-game="racing">Гонки</button><button type="button" data-party-game="shooter">Шутер</button></div>
+          <p class="hint">Для цветной дорожки нужны ровно два игрока. В гонках укажите число участников не меньше числа друзей.</p>
+        </div>
+        <p id="party-status" class="hint" role="status"></p>
+        <button id="party-leave" type="button">Покинуть компанию</button>
       </section>
 
       <p id="status" class="status" hidden>Создайте комнату или подключитесь по коду.</p>

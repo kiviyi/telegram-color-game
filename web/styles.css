@@ -23,6 +23,15 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .game-copy strong { font-size: 1rem; }
 .game-copy small { color: #aeb7c5; font-size: .86rem; }
 .game-action { color: #d8f06a; font-size: .9rem; font-weight: 650; }
+.party-invite { margin: 16px 0; }
+.party-invite h2, #party-lobby h2 { margin-top: 0; font-size: 1.15rem; }
+.party-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.party-actions input { flex: 1 1 120px; width: 120px; }
+.party-code { color: #7ec8ff; letter-spacing: .13em; }
+#back-to-party:not([hidden]) { position: relative; z-index: 30; }
+#party-players { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
+#party-players li { border-radius: 8px; padding: 8px 12px; background: #353a49; }
+#party-leave { margin-top: 20px; background: #9b3f52; }
 .coming-label { color: #aeb7c5; font-size: .82rem; }
 .racing { width: 100%; margin-top: 14px; overflow: hidden; border: 1px solid #38414a; border-radius: 10px; background: #171d20; }
 .race-room-info { padding: 10px 16px; border-bottom: 1px solid #38414a; color: #bfcac2; font-size: .86rem; }

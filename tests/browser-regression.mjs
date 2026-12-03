@@ -78,6 +78,34 @@ try {
 
   const host = await pageFor();
   const guest = await pageFor();
+  await host.locator('#party-name').fill('Ведущий');
+  await host.locator('#party-create').click();
+  await host.locator('#party-code').filter({hasText:/\d{6}/}).waitFor();
+  const partyCode = await host.locator('#party-code').textContent();
+  await guest.locator('#party-name').fill('Друг');
+  await guest.locator('#party-join-code').fill(partyCode);
+  await guest.locator('#party-join').click();
+  await guest.locator('#party-lobby').waitFor({state:'visible'});
+  await host.locator('#party-players li').filter({hasText:'Друг'}).waitFor();
+  await host.locator('[data-party-game="racing"]').click();
+  await host.locator('#race-create-form button[type="submit"]').click();
+  await guest.locator('#racing').waitFor({state:'visible'});
+  await host.locator('#race-message').waitFor({state:'hidden'});
+  await host.locator('#back-to-party').click();
+  await guest.locator('#back-to-party').click();
+  await host.locator('#party-lobby').waitFor({state:'visible'});
+  await host.locator('[data-party-game="shooter"]').click();
+  await host.locator('#shooter-create-form button[type="submit"]').click();
+  await guest.locator('#shooter').waitFor({state:'visible'});
+  await guest.locator('#back-to-party').click();
+  await host.locator('#back-to-party').click();
+  await host.locator('[data-party-game="color-track"]').click();
+  await host.locator('#create-form button[type="submit"]').click();
+  await guest.locator('#game').waitFor({state:'visible'});
+  await guest.locator('#back-to-party').click();
+  await host.locator('#back-to-party').click();
+  await host.locator('#party-leave').click();
+  await guest.locator('#party-leave').click();
   for (const game of ['racing', 'shooter']) {
     await host.locator(`[data-game="${game}"]`).click();
     const prefix = game === 'racing' ? 'race' : 'shooter';

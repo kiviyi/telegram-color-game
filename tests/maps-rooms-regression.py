@@ -10,6 +10,21 @@ import app
 
 def main():
     client = app.app.test_client()
+    app.parties.clear()
+    host = client.post('/api/parties', json={'name': 'Ведущий'}).json
+    code, token = host['party']['code'], host['playerToken']
+    guest = client.post(f'/api/parties/{code}/join', json={'name': 'Друг'}).json
+    assert client.get(f'/api/parties/{code}?playerToken={guest["playerToken"]}').json['party']['players'] == ['Ведущий', 'Друг']
+    assert client.post(f'/api/parties/{code}/launch', json={'playerToken': guest['playerToken'], 'game': 'racing'}).status_code == 403
+    assert client.post(f'/api/parties/{code}/launch', json={'playerToken': token, 'game': 'racing', 'gameCode': 'not-a-room'}).status_code == 409
+    race = client.post('/api/races', json={'maxPlayers': 2}).json
+    launch = client.post(f'/api/parties/{code}/launch', json={'playerToken': token, 'game': 'racing', 'gameCode': race['room']['code'], 'gameToken': race['playerToken']})
+    assert launch.status_code == 200
+    assert client.get(f'/api/parties/{code}?playerToken={guest["playerToken"]}').json['party']['gameCode'] == race['room']['code']
+    assert client.post(f'/api/parties/{code}/leave', json={'playerToken': token}).status_code == 200
+    assert client.get(f'/api/parties/{code}?playerToken={guest["playerToken"]}').json['party']['host']
+    assert client.post(f'/api/parties/{code}/leave', json={'playerToken': guest['playerToken']}).status_code == 200
+    assert client.get(f'/api/parties/{code}?playerToken={guest["playerToken"]}').status_code == 404
     app.races.clear()
     app.shooter_rooms.clear()
     for game, endpoint, maps in (
