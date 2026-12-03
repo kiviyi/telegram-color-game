@@ -19,6 +19,11 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .race-icon { background: #ff8069; color: #351e28; }
 .kart-icon { background: #71d7ca; color: #163633; }
 .shooter-icon { background: #f2c85b; color: #3f3214; }
+.bomber-icon { background: #e484a2; color: #331b31; }
+.bomber-board { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 2px; max-width: 600px; margin: 18px auto; aspect-ratio: 13 / 11; }
+.bomber-cell { display: grid; place-items: center; min-width: 0; border-radius: 4px; font-size: clamp(10px, 4vw, 25px); font-weight: 800; }
+.bomber-cell.solid { background: #445269; }.bomber-cell.block { background: #a46e45; }.bomber-cell.floor { background: #314239; color: #e59678; }.bomber-cell.self { color: #d8f06a; }
+.bomber-controls { display: flex; justify-content: center; gap: 7px; flex-wrap: wrap; }.bomber-controls button { min-width: 52px; min-height: 52px; touch-action: manipulation; }.bomber-controls [data-bomber-action="bomb"] { background: #bd4b5d; }
 .monopoly-icon { background: #9dc6ee; color: #1d3349; }
 .game-copy { display: grid; flex: 1; gap: 4px; }
 .game-copy strong { font-size: 1rem; }

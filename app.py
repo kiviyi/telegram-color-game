@@ -94,7 +94,7 @@ def launch_party(code):
             return jsonify({"error": "Компания не найдена"}), 404
         if party.host != token:
             return jsonify({"error": "Игру выбирает ведущий"}), 403
-        if game_name not in ("color-track", "racing", "shooter"):
+        if game_name not in ("color-track", "racing", "shooter", "bomber"):
             return jsonify({"error": "Неизвестная игра"}), 400
         if game_name == "color-track" and len(party.members) != 2:
             return jsonify({"error": "Для цветной дорожки нужны ровно два игрока"}), 409
@@ -105,9 +105,12 @@ def launch_party(code):
         elif game_name == "racing":
             game_room = races.get(game_code)
             valid = game_room is not None and game_room.max_players >= len(party.members) and any(p.token == payload.get("gameToken") for p in game_room.players)
-        else:
+        elif game_name == "shooter":
             game_room = shooter_rooms.get(game_code)
             valid = game_room is not None and game_room.max_players >= len(party.members) and any(p.token == payload.get("gameToken") for p in game_room.players)
+        else:
+            game_room = bomber_rooms.get(game_code)
+            valid = game_room is not None and game_room.max_players >= len(party.members) and payload.get("gameToken") in game_room.players
         if not valid:
             return jsonify({"error": "Сначала создайте комнату для всей компании"}), 409
         party.game = game_name
@@ -132,6 +135,192 @@ def leave_party(code):
                 party.host = next(iter(party.members))
             party.revision += 1
             party.updated_at = time.time()
+        return jsonify({"ok": True})
+
+
+@dataclass
+class BomberRoom:
+    code: str
+    max_players: int = 4
+    bots: int = 0
+    players: dict[str, dict] = field(default_factory=dict)
+    bombs: list[dict] = field(default_factory=list)
+    walls: set[tuple[int, int]] = field(default_factory=set)
+    round: int = 1
+    started: bool = False
+    winner: str = ""
+    revision: int = 0
+    last_tick: float = field(default_factory=time.monotonic)
+    last_move: dict[str, float] = field(default_factory=dict)
+
+
+bomber_rooms: dict[str, BomberRoom] = {}
+BOMBER_SPAWNS = [(1, 1), (11, 9), (11, 1), (1, 9), (1, 5), (11, 5), (6, 1), (6, 9)]
+
+
+def bomber_grid(room):
+    return [["#" if x in (0, 12) or y in (0, 10) or x % 2 == y % 2 == 0 else
+             "+" if (x, y) in room.walls else "." for x in range(13)] for y in range(11)]
+
+
+def bomber_reset(room):
+    room.walls = {(x, y) for y in range(1, 10) for x in range(1, 12)
+                  if not (x % 2 == y % 2 == 0) and (x * 7 + y * 11) % 4 == 0
+                  and all(abs(x - sx) + abs(y - sy) > 2 for sx, sy in BOMBER_SPAWNS)}
+    room.bombs.clear()
+    for index, player in enumerate(room.players.values()):
+        player.update(x=BOMBER_SPAWNS[index][0], y=BOMBER_SPAWNS[index][1], alive=True, score=player.get("score", 0))
+    room.started = len(room.players) >= 2
+    room.winner = ""
+    room.last_tick = time.monotonic()
+    room.revision += 1
+
+
+def bomber_tick(room):
+    now = time.monotonic()
+    grid = bomber_grid(room)
+    for token, player in list(room.players.items()):
+        if not player["bot"] or not player["alive"] or not room.started or room.winner or now - room.last_move.get(token, 0) < .6:
+            continue
+        room.last_move[token] = now
+        choices = [(dx, dy) for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0))
+                   if grid[player["y"] + dy][player["x"] + dx] == "." and
+                   not any(p["alive"] and (p["x"], p["y"]) == (player["x"] + dx, player["y"] + dy) for p in room.players.values())]
+        if choices:
+            dx, dy = random.choice(choices)
+            player["x"] += dx
+            player["y"] += dy
+            room.revision += 1
+        if random.random() < .23 and not any(b["x"] == player["x"] and b["y"] == player["y"] for b in room.bombs):
+            room.bombs.append({"x": player["x"], "y": player["y"], "at": now + 2.2, "owner": token})
+            room.revision += 1
+    pending = [bomb for bomb in room.bombs if bomb["at"] <= now]
+    while pending:
+        bomb = pending.pop()
+        if bomb not in room.bombs:
+            continue
+        room.bombs.remove(bomb)
+        cells = [(bomb["x"], bomb["y"])]
+        for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+            for distance in (1, 2):
+                x, y = bomb["x"] + dx * distance, bomb["y"] + dy * distance
+                if grid[y][x] == "#":
+                    break
+                cells.append((x, y))
+                if grid[y][x] == "+":
+                    room.walls.discard((x, y))
+                    break
+        for player in room.players.values():
+            if player["alive"] and (player["x"], player["y"]) in cells:
+                player["alive"] = False
+        for other in room.bombs:
+            if (other["x"], other["y"]) in cells and other not in pending:
+                pending.append(other)
+        room.revision += 1
+    if room.started and not room.winner:
+        alive = [p for p in room.players.values() if p["alive"]]
+        if len(alive) <= 1:
+            room.winner = alive[0]["name"] if alive else "Ничья"
+            if alive:
+                alive[0]["score"] += 1
+            room.revision += 1
+
+
+def bomber_view(room, token):
+    bomber_tick(room)
+    return {"code": room.code, "maxPlayers": room.max_players, "grid": bomber_grid(room),
+            "players": [{"name": p["name"], "x": p["x"], "y": p["y"], "alive": p["alive"],
+                         "bot": p["bot"], "score": p["score"], "me": t == token} for t, p in room.players.items()],
+            "bombs": [{"x": b["x"], "y": b["y"], "remaining": max(0, b["at"] - time.monotonic())} for b in room.bombs],
+            "started": room.started, "winner": room.winner, "round": room.round, "revision": room.revision}
+
+
+@app.post("/api/bomber/rooms")
+def create_bomber():
+    data = request.get_json(silent=True) or {}
+    with rooms_lock:
+        capacity = int(data.get("maxPlayers", 4))
+        bots = int(data.get("bots", 0))
+        if capacity < 2 or capacity > 8 or bots < 0 or bots >= capacity:
+            return jsonify({"error": "Неверное число игроков"}), 400
+        code = make_code()
+        token = secrets.token_urlsafe(16)
+        room = BomberRoom(code, capacity, bots)
+        room.players[token] = {"name": str(data.get("name", "Игрок"))[:16] or "Игрок", "bot": False, "score": 0}
+        for index in range(bots):
+            room.players[f"bot-{index}"] = {"name": f"Бот {index + 1}", "bot": True, "score": 0}
+        bomber_reset(room)
+        bomber_rooms[code] = room
+        return jsonify({"room": bomber_view(room, token), "playerToken": token}), 201
+
+
+@app.post("/api/bomber/rooms/<code>/join")
+def join_bomber(code):
+    data = request.get_json(silent=True) or {}
+    with rooms_lock:
+        room = bomber_rooms.get(code)
+        if room is None:
+            return jsonify({"error": "Комната не найдена"}), 404
+        if len(room.players) >= room.max_players:
+            return jsonify({"error": "Комната заполнена"}), 409
+        token = secrets.token_urlsafe(16)
+        room.players[token] = {"name": str(data.get("name", "Игрок"))[:16] or "Игрок", "bot": False, "score": 0}
+        bomber_reset(room)
+        return jsonify({"room": bomber_view(room, token), "playerToken": token})
+
+
+@app.get("/api/bomber/rooms/<code>")
+def get_bomber(code):
+    token = request.args.get("playerToken", "")
+    with rooms_lock:
+        room = bomber_rooms.get(code)
+        if room is None or token not in room.players:
+            return jsonify({"error": "Комната не найдена"}), 404
+        return jsonify({"room": bomber_view(room, token)})
+
+
+@app.post("/api/bomber/rooms/<code>/action")
+def bomber_action(code):
+    data = request.get_json(silent=True) or {}
+    token = data.get("playerToken", "")
+    with rooms_lock:
+        room = bomber_rooms.get(code)
+        if room is None or token not in room.players or room.players[token]["bot"]:
+            return jsonify({"error": "Игрок не найден"}), 403
+        bomber_tick(room)
+        player = room.players[token]
+        action = data.get("action")
+        if action == "restart" and room.winner:
+            room.round += 1
+            bomber_reset(room)
+        elif action in ("up", "down", "left", "right", "bomb") and room.started and not room.winner and player["alive"]:
+            now = time.monotonic()
+            if action == "bomb":
+                if not any(b["owner"] == token for b in room.bombs) and not any(b["x"] == player["x"] and b["y"] == player["y"] for b in room.bombs):
+                    room.bombs.append({"x": player["x"], "y": player["y"], "at": now + 2.2, "owner": token})
+                    room.revision += 1
+            elif now - room.last_move.get(token, 0) >= .12:
+                dx, dy = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}[action]
+                x, y = player["x"] + dx, player["y"] + dy
+                if bomber_grid(room)[y][x] == "." and not any(p["alive"] and (p["x"], p["y"]) == (x, y) for p in room.players.values()) and not any((b["x"], b["y"]) == (x, y) for b in room.bombs):
+                    player["x"], player["y"] = x, y
+                    room.last_move[token] = now
+                    room.revision += 1
+        return jsonify({"room": bomber_view(room, token)})
+
+
+@app.post("/api/bomber/rooms/<code>/leave")
+def leave_bomber(code):
+    token = (request.get_json(silent=True) or {}).get("playerToken", "")
+    with rooms_lock:
+        room = bomber_rooms.get(code)
+        if room is None or token not in room.players:
+            return jsonify({"error": "Игрок не найден"}), 403
+        del room.players[token]
+        if not any(not p["bot"] for p in room.players.values()):
+            del bomber_rooms[code]
+        else:
+            bomber_reset(room)
         return jsonify({"ok": True})
 
 RACE_ROUTE = [
@@ -389,7 +578,7 @@ def update_race_bots(room: RaceRoom) -> None:
 def make_code() -> str:
     while True:
         code = f"{random.randint(0, 999999):06d}"
-        if code not in rooms and code not in races and code not in shooter_rooms and code not in parties:
+        if code not in rooms and code not in races and code not in shooter_rooms and code not in bomber_rooms and code not in parties:
             return code
 
 

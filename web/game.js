@@ -31,6 +31,9 @@ let raceConditionLap = 0;
 let shooterRoom = null;
 let shooterToken = null;
 let shooterModulePromise = null;
+let bomberRoom = null;
+let bomberToken = null;
+let bomberTimer = null;
 let party = null;
 let partyToken = null;
 let partyTimer = null;
@@ -43,6 +46,7 @@ function showParty() {
   lobby.hidden = true;
   raceLobby.hidden = true;
   $("#shooter-lobby").hidden = true;
+  $("#bomber-lobby").hidden = true;
   partyLobby.hidden = false;
   $("#back-to-menu").hidden = true;
   $("#back-to-party").hidden = true;
@@ -56,7 +60,7 @@ function renderParty() {
     return item;
   }));
   $("#party-host-actions").hidden = !party.host;
-  $("#party-current").textContent = party.game ? `Сейчас играем: ${{ racing: "Гонки", shooter: "Шутер", "color-track": "Цветная дорожка" }[party.game]}` : "Ведущий выбирает игру.";
+  $("#party-current").textContent = party.game ? `Сейчас играем: ${{ racing: "Гонки", shooter: "Шутер", bomber: "Бомбер", "color-track": "Цветная дорожка" }[party.game]}` : "Ведущий выбирает игру.";
   $("#back-to-party").hidden = !partyLobby.hidden;
 }
 async function partyRequest(path, body) {
@@ -103,6 +107,9 @@ async function joinPartyGame() {
     if (party.game === "racing" && !$("#shooter").hidden) await leaveShooterRoom();
     if (party.game === "shooter" && !$("#racing").hidden) await leaveRaceRoom();
     if (party.game !== "color-track" && !game.hidden) await leaveGame();
+    if (party.game === "bomber" && !$("#shooter").hidden) await leaveShooterRoom();
+    if (party.game === "bomber" && !$("#racing").hidden) await leaveRaceRoom();
+    if (party.game !== "bomber" && !$("#bomber-game").hidden) await leaveBomber();
     if (party.game === "color-track" && !$("#racing").hidden) await leaveRaceRoom();
     if (party.game === "color-track" && !$("#shooter").hidden) await leaveShooterRoom();
     if (party.game === "racing") {
@@ -114,6 +121,8 @@ async function joinPartyGame() {
         const data = await partyRequest(`/api/rooms/${code}/join`, {});
         saveSession(data); render(data.room);
       }
+    } else if (party.game === "bomber") {
+      if (bomberRoom?.code !== party.gameCode) enterBomber(await partyRequest(`/api/bomber/rooms/${code}/join`, { name: sessionStorage.getItem("party-name") || "Игрок" }));
     }
     partySeenGame = key;
     partyLobby.hidden = true;
@@ -127,7 +136,8 @@ async function partyExitGame() {
   if (!$("#racing").hidden) await leaveRaceRoom();
   else if (!$("#shooter").hidden) await leaveShooterRoom();
   else if (!game.hidden) await leaveGame();
-  else { raceLobby.hidden = true; $("#shooter-lobby").hidden = true; lobby.hidden = true; }
+  else if (!$("#bomber-game").hidden) await leaveBomber();
+  else { raceLobby.hidden = true; $("#shooter-lobby").hidden = true; $("#bomber-lobby").hidden = true; lobby.hidden = true; }
   showParty();
   renderParty();
 }
@@ -173,6 +183,11 @@ document.querySelectorAll("[data-party-game]").forEach((button) => button.addEve
     $("#shooter-bot-count").value = 0;
     $("#shooter-player-name").value = sessionStorage.getItem("party-name") || "Игрок";
     openShooter();
+  } else if (button.dataset.partyGame === "bomber") {
+    $("#bomber-count").value = Math.max(2, party.players.length);
+    $("#bomber-bots").value = 0;
+    $("#bomber-name").value = sessionStorage.getItem("party-name") || "Игрок";
+    openBomber();
   } else openGame();
 }));
 async function publishPartyGame(gameName, data) {
@@ -188,11 +203,19 @@ async function publishPartyGame(gameName, data) {
 $('.game-option.available[data-game="color-track"]').addEventListener("click", () => openGame());
 $('.game-option.available[data-game="racing"]').addEventListener("click", openRacing);
 $('.game-option.available[data-game="shooter"]').addEventListener("click", openShooter);
+$('.game-option.available[data-game="bomber"]').addEventListener("click", openBomber);
 $("#back-to-menu").addEventListener("click", () => {
   if (!raceLobby.hidden) {
     raceLobby.hidden = true;
     gameMenu.hidden = false;
     $("#back-to-menu").hidden = true;
+    return;
+  }
+  if (!$("#bomber-lobby").hidden) {
+    $("#bomber-lobby").hidden = true;
+    gameMenu.hidden = false;
+    $("#back-to-menu").hidden = true;
+    if (party) showParty();
     return;
   }
   if (!$("#shooter-lobby").hidden) {
@@ -319,6 +342,86 @@ function openShooter() {
   status.hidden = true;
   $("#shooter-lobby-status").textContent = "";
 }
+function openBomber() {
+  gameMenu.hidden = true;
+  $("#bomber-lobby").hidden = false;
+  $("#back-to-menu").hidden = false;
+  status.hidden = true;
+}
+function renderBomber(next) {
+  bomberRoom = next;
+  $("#bomber-heading").textContent = `Комната ${next.code} · раунд ${next.round}`;
+  $("#bomber-message").textContent = next.winner ? `Победитель: ${next.winner}` : !next.started ? "Ожидаем игроков…" : next.players.map((p) => `${p.name}: ${p.score}${p.alive ? "" : " ✕"}`).join(" · ");
+  $("#bomber-restart").hidden = !next.winner;
+  const occupants = new Map(next.players.filter((p) => p.alive).map((p) => [`${p.x},${p.y}`, p]));
+  const bombs = new Set(next.bombs.map((b) => `${b.x},${b.y}`));
+  const cells = [];
+  for (let y = 0; y < next.grid.length; y++) for (let x = 0; x < next.grid[y].length; x++) {
+    const cell = document.createElement("div");
+    const occupant = occupants.get(`${x},${y}`);
+    cell.className = `bomber-cell ${next.grid[y][x] === "#" ? "solid" : next.grid[y][x] === "+" ? "block" : "floor"}${occupant?.me ? " self" : ""}`;
+    cell.textContent = occupant ? occupant.bot ? "◆" : "●" : bombs.has(`${x},${y}`) ? "✹" : "";
+    cell.title = occupant?.name || "";
+    cells.push(cell);
+  }
+  $("#bomber-board").replaceChildren(...cells);
+}
+function enterBomber(data) {
+  bomberToken = data.playerToken;
+  sessionStorage.setItem("bomber-session", JSON.stringify({ code: data.room.code, playerToken: bomberToken }));
+  $("#bomber-lobby").hidden = true;
+  gameMenu.hidden = true;
+  $("#back-to-menu").hidden = true;
+  $("#bomber-game").hidden = false;
+  $("#back-to-party").hidden = !party;
+  renderBomber(data.room);
+  clearInterval(bomberTimer);
+  bomberTimer = setInterval(async () => {
+    if (!bomberRoom || !bomberToken) return;
+    try {
+      const data = await partyRequest(`/api/bomber/rooms/${encodeURIComponent(bomberRoom.code)}?playerToken=${encodeURIComponent(bomberToken)}`);
+      if (bomberRoom?.code === data.room.code && data.room.revision >= bomberRoom.revision) renderBomber(data.room);
+    } catch { /* Next poll can recover a transient connection. */ }
+  }, 250);
+}
+async function bomberAction(action) {
+  if (!bomberRoom || !bomberToken) return;
+  try {
+    const data = await partyRequest(`/api/bomber/rooms/${encodeURIComponent(bomberRoom.code)}/action`, { playerToken: bomberToken, action });
+    if (data.room.revision >= bomberRoom.revision) renderBomber(data.room);
+  } catch (error) { $("#bomber-message").textContent = error.message; }
+}
+async function leaveBomber() {
+  clearInterval(bomberTimer);
+  const code = bomberRoom?.code;
+  const token = bomberToken;
+  bomberRoom = null;
+  bomberToken = null;
+  sessionStorage.removeItem("bomber-session");
+  $("#bomber-game").hidden = true;
+  if (code && token) await partyRequest(`/api/bomber/rooms/${encodeURIComponent(code)}/leave`, { playerToken: token }).catch(() => {});
+  if (party) showParty();
+  else { gameMenu.hidden = false; $("#bomber-lobby").hidden = true; }
+}
+$("#bomber-create").addEventListener("click", async () => {
+  try {
+    const data = await partyRequest("/api/bomber/rooms", { name: $("#bomber-name").value.trim(), maxPlayers: Number($("#bomber-count").value), bots: Number($("#bomber-bots").value) });
+    enterBomber(data);
+    await publishPartyGame("bomber", data);
+  } catch (error) { $("#bomber-status").textContent = error.message; }
+});
+$("#bomber-join").addEventListener("click", async () => {
+  try { enterBomber(await partyRequest(`/api/bomber/rooms/${encodeURIComponent($("#bomber-code").value.trim())}/join`, { name: $("#bomber-name").value.trim() })); }
+  catch (error) { $("#bomber-status").textContent = error.message; }
+});
+$("#bomber-exit").addEventListener("click", leaveBomber);
+$("#bomber-restart").addEventListener("click", () => bomberAction("restart"));
+document.querySelectorAll("[data-bomber-action]").forEach((button) => button.addEventListener("click", () => bomberAction(button.dataset.bomberAction)));
+document.addEventListener("keydown", (event) => {
+  if ($("#bomber-game").hidden) return;
+  const action = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", Space: "bomb" }[event.code];
+  if (action) { event.preventDefault(); if (!event.repeat) bomberAction(action); }
+});
 function loadShooterModule() {
   if (!shooterModulePromise) {
     shooterModulePromise = import("/shooter.js?v=audio-14").catch((error) => {
@@ -665,7 +768,7 @@ const partySaved = JSON.parse(sessionStorage.getItem("party-session") || "null")
 if (partySaved) {
   partyToken = partySaved.playerToken;
   partyRequest(`/api/parties/${encodeURIComponent(partySaved.code)}?playerToken=${encodeURIComponent(partyToken)}`)
-    .then((data) => { party = data.party; partySeenGame = party.gameCode ? `${party.game}:${party.gameCode}` : ""; renderParty(); clearInterval(partyTimer); partyTimer = setInterval(pollParty, 1200); if (!sessionStorage.getItem("race-session") && !sessionStorage.getItem("shooter-session") && !sessionStorage.getItem("color-track-session")) showParty(); })
+    .then((data) => { party = data.party; partySeenGame = party.gameCode ? `${party.game}:${party.gameCode}` : ""; renderParty(); clearInterval(partyTimer); partyTimer = setInterval(pollParty, 1200); if (!sessionStorage.getItem("race-session") && !sessionStorage.getItem("shooter-session") && !sessionStorage.getItem("color-track-session") && !sessionStorage.getItem("bomber-session")) showParty(); })
     .catch(() => { party = null; partyToken = null; sessionStorage.removeItem("party-session"); });
 }
 
@@ -679,6 +782,10 @@ if (saved) {
 }
 
 const shooterSaved = JSON.parse(sessionStorage.getItem("shooter-session") || "null");
+const bomberSaved = JSON.parse(sessionStorage.getItem("bomber-session") || "null");
+if (bomberSaved) partyRequest(`/api/bomber/rooms/${encodeURIComponent(bomberSaved.code)}?playerToken=${encodeURIComponent(bomberSaved.playerToken)}`)
+  .then((data) => enterBomber({ room: data.room, playerToken: bomberSaved.playerToken }))
+  .catch(() => sessionStorage.removeItem("bomber-session"));
 if (shooterSaved) {
   fetch(api(`/api/shooter/rooms/${encodeURIComponent(shooterSaved.code)}?playerToken=${encodeURIComponent(shooterSaved.playerToken)}`))
     .then(async (response) => {

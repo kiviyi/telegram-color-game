@@ -28,7 +28,7 @@
           <div class="party-actions"><button id="party-create" type="button">Создать компанию</button><input id="party-join-code" maxlength="6" inputmode="numeric" placeholder="Код компании" aria-label="Код компании"><button id="party-join" type="button">Войти</button></div>
           <p id="party-entry-status" class="hint" role="status"></p>
         </div>
-        <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>3 доступны</span></div>
+        <div class="menu-heading"><h2 id="menu-title">Выберите игру</h2><span>4 доступны</span></div>
         <div class="game-list">
           <button class="game-option available" data-game="color-track" type="button">
             <span class="game-icon color-icon" aria-hidden="true">●</span>
@@ -40,6 +40,7 @@
             <span class="game-copy"><strong>Гонки</strong><small>Комнаты до 8 участников</small></span>
             <span class="game-action">Играть</span>
           </button>
+          <button class="game-option available" data-game="bomber" type="button"><span class="game-icon bomber-icon" aria-hidden="true">✹</span><span class="game-copy"><strong>Бомбер</strong><small>Бомбы, укрытия и короткие раунды</small></span><span class="game-action">Играть</span></button>
           <div class="game-option unavailable" aria-disabled="true">
             <span class="game-icon kart-icon" aria-hidden="true">K</span>
             <span class="game-copy"><strong>Картинг</strong><small>Скоро</small></span><span class="coming-label">Скоро</span>
@@ -63,7 +64,7 @@
         <p id="party-current" class="hint" aria-live="polite"></p>
         <div id="party-host-actions" hidden>
           <p>Выберите следующую игру:</p>
-          <div class="party-actions"><button type="button" data-party-game="color-track">Цветная дорожка</button><button type="button" data-party-game="racing">Гонки</button><button type="button" data-party-game="shooter">Шутер</button></div>
+          <div class="party-actions"><button type="button" data-party-game="color-track">Цветная дорожка</button><button type="button" data-party-game="racing">Гонки</button><button type="button" data-party-game="shooter">Шутер</button><button type="button" data-party-game="bomber">Бомбер</button></div>
           <p class="hint">Для цветной дорожки нужны ровно два игрока. В гонках укажите число участников не меньше числа друзей.</p>
         </div>
         <p id="party-status" class="hint" role="status"></p>
@@ -106,6 +107,23 @@
             <p id="ready-status"></p>
             <div class="victory-actions"><button id="continue-game" type="button">Продолжить</button><button id="exit-after-victory" type="button">Выйти</button></div>
           </div>
+      </section>
+
+      <section id="bomber-lobby" class="card" hidden>
+        <h2>Бомбер</h2>
+        <p class="hint">Стрелки или WASD — движение; пробел — бомба. Взрыв идёт по прямой на две клетки, разрушаемые блоки останавливают огонь.</p>
+        <label>Ваше имя <input id="bomber-name" maxlength="16" placeholder="Игрок"></label>
+        <label>Участников <input id="bomber-count" type="number" min="2" max="8" value="4"></label>
+        <label>Ботов <input id="bomber-bots" type="number" min="0" max="7" value="2"></label>
+        <div class="party-actions"><button id="bomber-create" type="button">Создать комнату</button><input id="bomber-code" placeholder="Код комнаты" aria-label="Код комнаты"><button id="bomber-join" type="button">Войти</button></div>
+        <p id="bomber-status" class="hint" role="status"></p>
+      </section>
+      <section id="bomber-game" class="card" hidden>
+        <div class="game-head"><strong id="bomber-heading"></strong><button id="bomber-exit" type="button" class="leave-button">Выйти</button></div>
+        <p id="bomber-message" aria-live="polite"></p>
+        <div id="bomber-board" class="bomber-board" aria-label="Поле Бомбера"></div>
+        <div class="bomber-controls"><button data-bomber-action="left" aria-label="Влево">←</button><button data-bomber-action="up" aria-label="Вверх">↑</button><button data-bomber-action="down" aria-label="Вниз">↓</button><button data-bomber-action="right" aria-label="Вправо">→</button><button data-bomber-action="bomb" aria-label="Бомба">✹</button></div>
+        <button id="bomber-restart" type="button" hidden>Новый раунд</button>
       </section>
 
       <section id="race-lobby" class="card" hidden>

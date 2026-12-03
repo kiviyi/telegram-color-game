@@ -104,6 +104,15 @@ try {
   await guest.locator('#shooter').waitFor({state:'visible'});
   await guest.locator('#back-to-party').click();
   await host.locator('#back-to-party').click();
+  await host.locator('[data-party-game="bomber"]').click();
+  await host.locator('#bomber-create').click();
+  await guest.locator('#bomber-game').waitFor({state:'visible'});
+  const firstPosition = await guest.locator('#bomber-board .self').count();
+  assert.equal(firstPosition, 1);
+  await guest.locator('[data-bomber-action="bomb"]').click();
+  await guest.waitForFunction(() => document.querySelectorAll('#bomber-board .floor').length > 0);
+  await guest.locator('#back-to-party').click();
+  await host.locator('#back-to-party').click();
   await host.locator('[data-party-game="color-track"]').click();
   await host.locator('#create-form button[type="submit"]').click();
   await guest.locator('#game').waitFor({state:'visible'});
