@@ -68,6 +68,8 @@ let nextCheckpoint = 0;
 let lastTime = 0;
 let frame = 0;
 const controls = { left: false, right: false, accelerate: false, brake: false };
+const pointerControls = new Map();
+const keyboardControls = new Map();
 const route = [[-31,-40],[-15,-40],[5,-40],[28,-40],[45,-38],[55,-30],[59,-20],[55,-9],[46,-3],[38,1],[34,9],[36,16],[43,21],[53,25],[60,33],[60,43],[53,50],[42,53],[30,52],[21,47],[14,39],[8,31],[-1,29],[-12,33],[-21,43],[-31,50],[-43,51],[-53,45],[-59,36],[-59,25],[-53,16],[-43,10],[-35,4],[-33,-4],[-38,-11],[-47,-16],[-57,-23],[-61,-32],[-57,-39],[-48,-40]];
 const routeMetrics = (() => {
   const segments = [];
@@ -237,6 +239,7 @@ function resize() {
 new ResizeObserver(resize).observe(viewport);
 
 function resetRace(startImmediately = false) {
+  clearControls();
   if (!playerCar) return;
   speed = 0;
   heading = Math.atan2(route[1][1] - route[0][1], route[1][0] - route[0][0]);
@@ -387,28 +390,50 @@ window.addEventListener("race:conditions-changed", (event) => {
   applyConditions(room.timeOfDay === "night", room.weather === "rain");
 });
 
-function setControl(name, value) { controls[name] = value; }
-function clearControls() { Object.keys(controls).forEach((key) => { controls[key] = false; }); }
+function refreshControls() {
+  Object.keys(controls).forEach((key) => { controls[key] = false; });
+  for (const control of keyboardControls.values()) controls[control] = true;
+  for (const control of pointerControls.values()) controls[control] = true;
+}
+function clearControls() {
+  pointerControls.clear();
+  keyboardControls.clear();
+  Object.keys(controls).forEach((key) => { controls[key] = false; });
+}
 document.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   const map = { arrowleft: "left", a: "left", arrowright: "right", d: "right", arrowup: "accelerate", w: "accelerate", arrowdown: "brake", s: "brake", " ": "brake" };
-  if (map[key]) { event.preventDefault(); setControl(map[key], true); }
+  if (map[key]) { event.preventDefault(); keyboardControls.set(key, map[key]); refreshControls(); }
 });
 document.addEventListener("keyup", (event) => {
   const key = event.key.toLowerCase();
   const map = { arrowleft: "left", a: "left", arrowright: "right", d: "right", arrowup: "accelerate", w: "accelerate", arrowdown: "brake", s: "brake", " ": "brake" };
-  if (map[key]) setControl(map[key], false);
+  if (map[key]) { keyboardControls.delete(key); refreshControls(); }
 });
 document.querySelectorAll("[data-control]").forEach((button) => {
   const control = button.dataset.control;
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
-    setControl(control, true);
+    pointerControls.set(event.pointerId, control);
+    refreshControls();
     try { button.setPointerCapture(event.pointerId); } catch { /* synthetic or unsupported pointer capture */ }
   });
-  for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(eventName, () => setControl(control, false));
+  for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(eventName, (event) => {
+    pointerControls.delete(event.pointerId);
+    refreshControls();
+  });
+});
+window.addEventListener("pointerup", (event) => {
+  if (pointerControls.delete(event.pointerId)) refreshControls();
+}, true);
+window.addEventListener("pointercancel", (event) => {
+  if (pointerControls.delete(event.pointerId)) refreshControls();
+}, true);
+document.addEventListener("contextmenu", (event) => {
+  if (event.target.closest("[data-control]")) event.preventDefault();
 });
 window.addEventListener("blur", clearControls);
+window.addEventListener("pagehide", clearControls);
 document.addEventListener("visibilitychange", () => { if (document.hidden) clearControls(); });
 
 function normalizeAngle(angle) { while (angle > Math.PI) angle -= Math.PI * 2; while (angle < -Math.PI) angle += Math.PI * 2; return angle; }

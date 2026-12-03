@@ -45,7 +45,8 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .race-spacer { flex: 1; }
 .key-hint { text-align: right; }
 .race-controls { display: none; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 12px 12px; }
-.race-controls button { min-height: 48px; background: #303a3c; font-size: 1.2rem; touch-action: none; user-select: none; }
+.race-controls, .race-controls * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.race-controls button { min-height: 48px; background: #303a3c; font-size: 1.2rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .race-leaderboard { padding: 14px 16px 16px; border-top: 1px solid #38414a; }
 .race-leaderboard h2 { margin: 0 0 10px; font-size: 1rem; }
 .race-leaderboard table { width: 100%; border-collapse: collapse; font-size: .82rem; }
