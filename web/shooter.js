@@ -29,15 +29,15 @@ const PLAYER = {
 const WEAPONS = {
   Pistol: {
     title: "Пистолет", damage: 26, rpm: 340, magazine: 15, reserve: 60, reload: 1.3,
-    spread: 0.010, auto: false, pellets: 1, range: 70, headshot: 2.0, recoil: 0.018, zoom: 1,
+    spread: 0.010, auto: false, pellets: 1, range: 70, headshot: 2.0, recoil: 0.018, zoom: 0.8,
   },
   Rifle: {
     title: "Автомат", damage: 21, rpm: 620, magazine: 30, reserve: 120, reload: 2.0,
-    spread: 0.016, auto: true, pellets: 1, range: 90, headshot: 1.8, recoil: 0.013, zoom: 1,
+    spread: 0.016, auto: true, pellets: 1, range: 90, headshot: 1.8, recoil: 0.013, zoom: 0.7,
   },
   Shotgun: {
     title: "Дробовик", damage: 13, rpm: 75, magazine: 6, reserve: 30, reload: 2.9,
-    spread: 0.070, auto: false, pellets: 9, range: 26, headshot: 1.4, recoil: 0.045, zoom: 1,
+    spread: 0.070, auto: false, pellets: 9, range: 26, headshot: 1.4, recoil: 0.045, zoom: 0.85,
   },
   Sniper: {
     title: "Винтовка", damage: 95, rpm: 48, magazine: 5, reserve: 20, reload: 3.1,
@@ -77,6 +77,8 @@ const dom = {
   reload: document.querySelector("#shooter-reload"),
   smoke: document.querySelector("#shooter-smoke-button"),
   scope: document.querySelector("#shooter-scope"),
+  scopeOverlay: document.querySelector("#shooter-scope-overlay"),
+  frag: document.querySelector("#shooter-frag-button"),
 };
 
 const game = {
@@ -117,8 +119,12 @@ const game = {
   recoilVelocity: 0,
   bob: 0,
   scoped: false,
+  mapRoot: null,
+  mapName: null,
   pending: [],
   lastSent: 0,
+  session: 0,
+  stateRequest: null,
   eventSeq: 0,
   feed: [],
   lastDeathAt: 0,
@@ -130,6 +136,8 @@ const moveInput = { x: 0, y: 0 };
 const input = { fire: false, firePressed: false };
 let pointerLocked = false;
 let sceneReady = false;
+let touchAbort = null;
+let resetTouch = () => {};
 
 /* -------------------------------------------------------------------------
  * загрузка ресурсов
@@ -173,36 +181,73 @@ async function initScene() {
   sun.position.set(-40, 60, 30);
   scene.add(sun);
 
-  const [mapGltf, collision, assetsGltf] = await Promise.all([
-    loadGlb("/assets/shooter-map.glb?v=map-3"),
-    loadJson("/assets/shooter-map.collision.json?v=map-3"),
-    loadGlb("/assets/shooter-assets.glb?v=assets-1"),
-  ]);
-
-  scene.add(mapGltf.scene);
-  mapGltf.scene.traverse((object) => {
-    if (!object.isLight) return;
-    object.intensity = 14;
-    object.distance = 24;
-    object.decay = 1.7;
-  });
-
-  for (const entry of collision.boxes) {
-    game.colliders.push({
-      min: new THREE.Vector3(...entry.min),
-      max: new THREE.Vector3(...entry.max),
-      kind: entry.kind,
-    });
-  }
-  for (const spawn of collision.spawns) {
-    game.spawns.push(new THREE.Vector3(spawn.x, spawn.y, spawn.z));
-  }
-
+  const assetsGltf = await loadGlb("/assets/shooter-assets.glb?v=assets-1");
   game.assets = assetsGltf.scene;
   buildViewmodel();
   sceneReady = true;
   dom.loading.hidden = true;
   resize();
+}
+
+async function loadShooterMap(name = "factory") {
+  if (name === game.mapName) return;
+  dom.loading.hidden = false;
+  dom.loading.textContent = "Загружаем карту…";
+  let root, collision, background;
+  if (name === "factory") {
+    const [gltf, data] = await Promise.all([
+      loadGlb("/assets/shooter-map.glb?v=map-3"),
+      loadJson("/assets/shooter-map.collision.json?v=map-3"),
+    ]);
+    root = gltf.scene;
+    collision = data;
+    background = "#9fb6c9";
+    root.traverse(object => {
+      if (!object.isLight) return;
+      object.intensity = 14;
+      object.distance = 24;
+      object.decay = 1.7;
+    });
+  } else {
+    const maps = await loadJson("/maps.json");
+    const definition = maps.shooter[name];
+    if (!definition) throw new Error("Неизвестная карта");
+    collision = definition;
+    background = definition.background;
+    root = new THREE.Group();
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(104, 1, 104), new THREE.MeshStandardMaterial({ color: definition.ground, roughness: 1 }));
+    floor.position.y = -0.5;
+    root.add(floor);
+    for (const entry of definition.boxes) {
+      const min = entry.min, max = entry.max;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]), new THREE.MeshStandardMaterial({ color: entry.color, roughness: 0.8 }));
+      mesh.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+      root.add(mesh);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: 0x3c4147, transparent: true, opacity: 0.35 }));
+      mesh.add(edges);
+    }
+    for (const [x, z, width, depth] of [[-52, 0, 1, 104], [52, 0, 1, 104], [0, -52, 104, 1], [0, 52, 104, 1]]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(width, 4, depth), new THREE.MeshStandardMaterial({ color: definition.ground }));
+      wall.position.set(x, 2, z);
+      root.add(wall);
+    }
+  }
+  if (game.mapRoot) {
+    game.scene.remove(game.mapRoot);
+    game.mapRoot.traverse(object => {
+      object.geometry?.dispose();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) material?.dispose();
+    });
+  }
+  game.scene.add(root);
+  game.mapRoot = root;
+  game.mapName = name;
+  game.scene.background.set(background);
+  game.scene.fog.color.set(background);
+  game.colliders = collision.boxes.map(entry => ({ min: new THREE.Vector3(...entry.min), max: new THREE.Vector3(...entry.max), kind: entry.kind || "cover" }));
+  game.spawns = collision.spawns.map(spawn => new THREE.Vector3(spawn.x, spawn.y, spawn.z));
+  dom.loading.hidden = true;
 }
 
 function buildViewmodel() {
@@ -410,7 +455,7 @@ const right = new THREE.Vector3();
 const wish = new THREE.Vector3();
 
 function cameraDirection(direction) {
-  direction.set(0, 0, -1).applyEuler(new THREE.Euler(game.player.pitch, game.player.yaw, 0, "YXZ"));
+  direction.set(0, 0, -1).applyEuler(new THREE.Euler(game.player.pitch - game.recoil * 0.6, game.player.yaw, 0, "YXZ"));
   return direction;
 }
 
@@ -442,7 +487,7 @@ function fire() {
   const muzzle = game.muzzleFlash.getWorldPosition(new THREE.Vector3());
 
   for (let i = 0; i < weapon.pellets; i += 1) {
-    const direction = spreadVector(weapon.spread, base);
+    const direction = spreadVector(weapon.spread * (game.scoped ? 0.35 : 1), base);
     const mapHit = raycastMap(origin, direction, weapon.range);
     const playerHit = raycastPlayers(origin, direction, weapon.range, game.token);
     if (playerHit && (!mapHit || playerHit.distance < mapHit.distance)) {
@@ -756,6 +801,7 @@ function syncRemotePlayers(players) {
         updateWeaponHud();
       }
       if (!player.alive && game.player.alive) {
+        resetInputs();
         game.player.alive = false;
         game.lastDeathAt = performance.now();
       }
@@ -817,7 +863,11 @@ function updateRemotePlayers(dt) {
  * ---------------------------------------------------------------------- */
 
 async function sendState() {
-  if (!game.room || !game.token) return;
+  if (!game.room || !game.token || game.stateRequest) return;
+  const session = game.session;
+  const controller = new AbortController();
+  game.stateRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 5000);
   const payload = {
     playerToken: game.token,
     x: game.player.position.x,
@@ -838,16 +888,22 @@ async function sendState() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
+    if (!game.running || game.session !== session) return;
     if (response.status === 404) {
       window.dispatchEvent(new Event("shooter:closed"));
       return;
     }
     if (!response.ok) return;
     const data = await response.json();
+    if (!game.running || game.session !== session) return;
     applyRoomState(data.room);
   } catch {
     /* сетевые сбои не роняют игру, следующий тик повторит запрос */
+  } finally {
+    clearTimeout(timeout);
+    if (game.stateRequest === controller) game.stateRequest = null;
   }
 }
 
@@ -944,6 +1000,7 @@ function updateScoreHud() {
 function switchWeapon(name) {
   if (!WEAPONS[name] || name === game.weapon) return;
   game.weapon = name;
+  game.scoped = false;
   game.reloading = 0;
   const spec = WEAPONS[name];
   game.ammo = Math.min(game.ammo, spec.magazine);
@@ -993,37 +1050,67 @@ function onKeyUp(event) {
 
 document.addEventListener("mousemove", (event) => {
   if (!pointerLocked || !game.player.alive) return;
-  game.player.yaw -= event.movementX * 0.0022;
-  game.player.pitch -= event.movementY * 0.0022;
+  const sensitivity = 0.0022 * (game.scoped ? WEAPONS[game.weapon].zoom : 1);
+  game.player.yaw -= event.movementX * sensitivity;
+  game.player.pitch -= event.movementY * sensitivity;
   game.player.pitch = Math.max(-1.5, Math.min(1.5, game.player.pitch));
 });
 
 document.addEventListener("pointerlockchange", () => {
   pointerLocked = document.pointerLockElement === dom.canvas;
+  if (!pointerLocked) resetInputs();
 });
+
+function resetInputs() {
+  keys.clear();
+  input.fire = false;
+  input.firePressed = false;
+  game.scoped = false;
+  resetTouch();
+}
+window.addEventListener("blur", resetInputs);
+window.addEventListener("pagehide", resetInputs);
+document.addEventListener("visibilitychange", () => { if (document.hidden) resetInputs(); });
 
 function setupTouchControls() {
   if (!dom.joystick) return;
+  touchAbort?.abort();
+  touchAbort = new AbortController();
+  const options = { signal: touchAbort.signal };
   let originX = 0;
   let originY = 0;
-  let active = false;
+  let joystickPointer = null;
+  let lookPointer = null;
+  let lookX = 0, lookY = 0;
+  const held = new Map();
+  const capture = (element, event) => {
+    try { element.setPointerCapture(event.pointerId); } catch { /* Window release is the fallback. */ }
+  };
 
   const reset = () => {
-    active = false;
+    joystickPointer = null;
     moveInput.x = 0;
     moveInput.y = 0;
     if (dom.joystickKnob) dom.joystickKnob.style.transform = "translate(-50%, -50%)";
   };
+  resetTouch = () => {
+    reset();
+    lookPointer = null;
+    for (const release of held.values()) release();
+    held.clear();
+  };
 
   dom.joystick.addEventListener("pointerdown", (event) => {
-    active = true;
+    event.preventDefault();
+    if (joystickPointer !== null) return;
+    joystickPointer = event.pointerId;
     const rect = dom.joystick.getBoundingClientRect();
     originX = rect.left + rect.width / 2;
     originY = rect.top + rect.height / 2;
-    dom.joystick.setPointerCapture(event.pointerId);
-  });
+    capture(dom.joystick, event);
+  }, options);
   dom.joystick.addEventListener("pointermove", (event) => {
-    if (!active) return;
+    if (event.pointerId !== joystickPointer) return;
     const dx = (event.clientX - originX) / 52;
     const dy = (event.clientY - originY) / 52;
     const length = Math.hypot(dx, dy);
@@ -1033,25 +1120,50 @@ function setupTouchControls() {
     if (dom.joystickKnob) {
       dom.joystickKnob.style.transform = `translate(calc(-50% + ${moveInput.x * 34}px), calc(-50% + ${-moveInput.y * 34}px))`;
     }
-  });
-  dom.joystick.addEventListener("pointerup", reset);
-  dom.joystick.addEventListener("pointercancel", reset);
+  }, options);
+  dom.canvas.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse" || lookPointer !== null) return;
+    event.preventDefault();
+    lookPointer = event.pointerId;
+    lookX = event.clientX;
+    lookY = event.clientY;
+    capture(dom.canvas, event);
+  }, options);
+  dom.canvas.addEventListener("pointermove", event => {
+    if (event.pointerId !== lookPointer || !game.player.alive) return;
+    const sensitivity = 0.004 * (game.scoped ? WEAPONS[game.weapon].zoom : 1);
+    game.player.yaw -= (event.clientX - lookX) * sensitivity;
+    game.player.pitch = THREE.MathUtils.clamp(game.player.pitch - (event.clientY - lookY) * sensitivity, -1.5, 1.5);
+    lookX = event.clientX;
+    lookY = event.clientY;
+  }, options);
+  const release = event => {
+    if (event.pointerId === joystickPointer) reset();
+    if (event.pointerId === lookPointer) lookPointer = null;
+    const up = held.get(event.pointerId);
+    held.delete(event.pointerId);
+    if (up && ![...held.values()].includes(up)) up();
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    window.addEventListener(type, release, { ...options, capture: true });
+  }
 
   const hold = (element, down, up) => {
     if (!element) return;
     element.addEventListener("pointerdown", (event) => {
       event.preventDefault();
+      held.set(event.pointerId, up);
+      capture(element, event);
       down();
-    });
-    element.addEventListener("pointerup", up);
-    element.addEventListener("pointerleave", up);
+    }, options);
   };
 
-  hold(dom.fire, () => { input.fire = true; }, () => { input.fire = false; });
+  hold(dom.fire, () => { input.fire = true; input.firePressed = true; }, () => { input.fire = false; });
   hold(dom.jump, () => { keys.add("Space"); }, () => { keys.delete("Space"); });
   hold(dom.reload, () => reload(), () => {});
   hold(dom.smoke, () => throwGrenade("smoke"), () => {});
-  hold(dom.scope, () => { game.scoped = true; }, () => { game.scoped = false; });
+  hold(dom.frag, () => throwGrenade("frag"), () => {});
+  hold(dom.scope, () => { game.scoped = !game.scoped; }, () => {});
 }
 
 /* -------------------------------------------------------------------------
@@ -1083,6 +1195,11 @@ function update(dt) {
   // прицел
   const weapon = WEAPONS[game.weapon];
   const spread = game.scoped ? 0.4 : 1;
+  const sniperScope = game.scoped && game.weapon === "Sniper" && player.alive;
+  dom.scopeOverlay.hidden = !sniperScope;
+  dom.crosshair.hidden = sniperScope;
+  dom.scope.setAttribute("aria-pressed", String(game.scoped));
+  game.weaponGroup.visible = player.alive && !sniperScope;
   if (dom.crosshair) {
     const size = 8 + weapon.spread * 900 * spread + game.recoil * 120;
     dom.crosshair.style.setProperty("--gap", `${size.toFixed(1)}px`);
@@ -1142,9 +1259,9 @@ function update(dt) {
     game.bob += dt * moving * 1.9;
     const bobAmount = player.grounded ? Math.min(moving / PLAYER.sprint, 1) * 0.018 : 0;
     game.weaponGroup.position.set(
-      0.19 + Math.sin(game.bob) * 0.012 * bobAmount * 10,
-      -0.19 + Math.abs(Math.cos(game.bob)) * 0.012 * bobAmount * 10,
-      -0.42,
+      (game.scoped ? 0 : 0.19) + Math.sin(game.bob) * 0.012 * bobAmount * (game.scoped ? 2 : 10),
+      (game.scoped ? -0.12 : -0.19) + Math.abs(Math.cos(game.bob)) * 0.012 * bobAmount * (game.scoped ? 2 : 10),
+      game.scoped ? -0.35 : -0.42,
     );
   } else {
     game.weaponGroup.position.set(0.19, -0.32, -0.42);
@@ -1246,7 +1363,8 @@ function updateSmoke(dt) {
   if (game.scene.fog) {
     game.scene.fog.near = inSmoke ? 0.4 : 95;
     game.scene.fog.far = inSmoke ? 9 : 280;
-    game.scene.fog.color.set(inSmoke ? 0xd8dde2 : 0x9fb6c9);
+    if (inSmoke) game.scene.fog.color.set(0xd8dde2);
+    else game.scene.fog.color.copy(game.scene.background);
   }
 }
 
@@ -1256,6 +1374,7 @@ function updateSmoke(dt) {
 
 export async function startShooter(room, token) {
   if (game.running) return;
+  game.session += 1;
   game.room = room;
   game.token = token;
   game.running = true;
@@ -1271,6 +1390,20 @@ export async function startShooter(room, token) {
       throw error;
     }
   }
+  try {
+    await loadShooterMap(room.map);
+  } catch (error) {
+    game.running = false;
+    throw error;
+  }
+  resetInputs();
+  resize();
+  game.pending = [];
+  game.cooldown = 0;
+  game.reloading = 0;
+  game.recoil = 0;
+  game.recoilVelocity = 0;
+  game.player.pitch = 0;
 
   const spec = WEAPONS[game.weapon];
   game.ammo = spec.magazine;
@@ -1313,6 +1446,11 @@ export async function startShooter(room, token) {
 
 export function stopShooter() {
   game.running = false;
+  game.session += 1;
+  game.stateRequest?.abort();
+  game.stateRequest = null;
+  resetInputs();
+  touchAbort?.abort();
   document.removeEventListener("keydown", onKeyDown);
   document.removeEventListener("keyup", onKeyUp);
   document.removeEventListener("wheel", onMouseWheel);
@@ -1330,7 +1468,8 @@ export function stopShooter() {
   game.remote.clear();
 }
 
-function onCanvasClick() {
+function onCanvasClick(event) {
+  if (event?.pointerType === "touch" || matchMedia("(pointer: coarse)").matches) return;
   try {
     const request = dom.canvas.requestPointerLock();
     if (request && typeof request.catch === "function") {
@@ -1348,6 +1487,7 @@ function onContextMenu(event) {
 }
 
 function onPointerDown(event) {
+  if (event.pointerType !== "mouse") return;
   if (event.button === 2) {
     game.scoped = true;
     return;
@@ -1357,6 +1497,7 @@ function onPointerDown(event) {
 }
 
 function onPointerUp(event) {
+  if (event.pointerType !== "mouse") return;
   if (event.button === 2) {
     game.scoped = false;
     return;

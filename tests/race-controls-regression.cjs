@@ -20,7 +20,7 @@ const document = new Target();
 document.querySelectorAll = () => Object.values(buttons);
 const window = new Target();
 const context = vm.createContext({ document, window });
-vm.runInContext(source.slice(source.indexOf('const controls ='), source.indexOf('const route =')) +
+vm.runInContext(source.slice(source.indexOf('const controls ='), source.indexOf('const classicRoute =')) +
   source.slice(source.indexOf('function refreshControls('), source.indexOf('function normalizeAngle(')), context);
 const pressed = name => vm.runInContext(`controls.${name}`, context);
 

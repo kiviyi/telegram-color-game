@@ -62,7 +62,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=race-http-sync-11").catch((error) => {
+    raceModulePromise = import("/race.js?v=maps-public-12").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -112,6 +112,10 @@ $("#race-create-form").addEventListener("submit", async (event) => {
     timeOfDay: $("#race-time-of-day").value,
     weather: $("#race-weather").value,
     changingConditions: $("#race-changing-conditions").checked,
+    map: $("#race-map").value,
+    public: $("#race-public").checked,
+    bots: Number($("#race-bot-count").value),
+    botDifficulty: $("#race-bot-difficulty").value,
   }, enterRaceRoom);
 });
 $("#race-join-form").addEventListener("submit", async (event) => {
@@ -152,7 +156,7 @@ function openShooter() {
 }
 function loadShooterModule() {
   if (!shooterModulePromise) {
-    shooterModulePromise = import("/shooter.js?v=shooter-1").catch((error) => {
+    shooterModulePromise = import("/shooter.js?v=maps-public-12").catch((error) => {
       shooterModulePromise = null;
       throw error;
     });
@@ -177,6 +181,9 @@ $("#shooter-create-form").addEventListener("submit", async (event) => {
     maxPlayers: Number($("#shooter-player-count").value),
     bots: Number($("#shooter-bot-count").value),
     playerName: $("#shooter-player-name").value.trim(),
+    map: $("#shooter-map").value,
+    public: $("#shooter-public").checked,
+    botDifficulty: $("#shooter-bot-difficulty").value,
   }, enterShooterRoom);
 });
 $("#shooter-join-form").addEventListener("submit", async (event) => {
@@ -193,7 +200,7 @@ async function sendShooter(url, method, body, callback) {
     const response = await fetch(api(url), { method, headers: { "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Ошибка сервера");
-    callback(data);
+    await callback(data);
   } catch (error) {
     message.textContent = error.message;
   }
@@ -508,3 +515,47 @@ if (shooterSaved) {
     })
     .catch(() => sessionStorage.removeItem("shooter-session"));
 }
+
+const publicMapNames = { classic: "Классика", harbor: "Портовый спринт", canyon: "Каньон", factory: "Завод", depot: "Контейнерный терминал", courtyard: "Песчаный двор" };
+async function refreshPublicRooms(game) {
+  const prefix = game === "racing" ? "race" : "shooter";
+  const list = $(`#${prefix}-public-rooms`);
+  const refresh = $(`#${prefix}-refresh-rooms`);
+  if (refresh.disabled) return;
+  refresh.disabled = true;
+  try {
+    const response = await fetch(api(`/api/public-rooms?game=${game}`), { cache: "no-store" });
+    if (!response.ok) throw new Error("Не удалось получить комнаты");
+    const data = await response.json();
+    list.replaceChildren();
+    if (!data.rooms.length) list.textContent = "Открытых комнат пока нет. Создайте свою!";
+    for (const room of data.rooms) {
+      const row = document.createElement("div");
+      row.className = "public-room";
+      const description = document.createElement("span");
+      description.textContent = `${room.code} · ${publicMapNames[room.map] || room.map} · ${room.players}/${room.maxPlayers}${room.bots ? ` · ботов: ${room.bots}` : ""}${game === "shooter" ? (room.mode === "team" ? " · команды" : " · каждый за себя") : ""}`;
+      const join = document.createElement("button");
+      join.type = "button";
+      join.textContent = "Войти";
+      join.addEventListener("click", async () => {
+        join.disabled = true;
+        if (game === "racing") await sendRace(`/api/races/${encodeURIComponent(room.code)}/join`, "POST", {}, enterRaceRoom);
+        else await sendShooter(`/api/shooter/rooms/${encodeURIComponent(room.code)}/join`, "POST", { playerName: $("#shooter-player-name").value.trim() }, enterShooterRoom);
+        await refreshPublicRooms(game);
+      });
+      row.append(description, join);
+      list.append(row);
+    }
+  } catch (error) {
+    list.textContent = error.message;
+  } finally { refresh.disabled = false; }
+}
+$("#race-refresh-rooms").addEventListener("click", () => refreshPublicRooms("racing"));
+$("#shooter-refresh-rooms").addEventListener("click", () => refreshPublicRooms("shooter"));
+for (const game of ["racing", "shooter"]) {
+  $(`.game-option[data-game="${game}"]`).addEventListener("click", () => refreshPublicRooms(game));
+}
+setInterval(() => {
+  if (!raceLobby.hidden) refreshPublicRooms("racing");
+  if (!$("#shooter-lobby").hidden) refreshPublicRooms("shooter");
+}, 5000);

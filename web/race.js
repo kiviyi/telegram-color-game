@@ -70,8 +70,15 @@ let frame = 0;
 const controls = { left: false, right: false, accelerate: false, brake: false };
 const pointerControls = new Map();
 const keyboardControls = new Map();
-const route = [[-31,-40],[-15,-40],[5,-40],[28,-40],[45,-38],[55,-30],[59,-20],[55,-9],[46,-3],[38,1],[34,9],[36,16],[43,21],[53,25],[60,33],[60,43],[53,50],[42,53],[30,52],[21,47],[14,39],[8,31],[-1,29],[-12,33],[-21,43],[-31,50],[-43,51],[-53,45],[-59,36],[-59,25],[-53,16],[-43,10],[-35,4],[-33,-4],[-38,-11],[-47,-16],[-57,-23],[-61,-32],[-57,-39],[-48,-40]];
-const routeMetrics = (() => {
+const classicRoute = [[-31,-40],[-15,-40],[5,-40],[28,-40],[45,-38],[55,-30],[59,-20],[55,-9],[46,-3],[38,1],[34,9],[36,16],[43,21],[53,25],[60,33],[60,43],[53,50],[42,53],[30,52],[21,47],[14,39],[8,31],[-1,29],[-12,33],[-21,43],[-31,50],[-43,51],[-53,45],[-59,36],[-59,25],[-53,16],[-43,10],[-35,4],[-33,-4],[-38,-11],[-47,-16],[-57,-23],[-61,-32],[-57,-39],[-48,-40]];
+const mapResponse = await fetch("/maps.json");
+if (!mapResponse.ok) throw new Error("Не удалось загрузить список карт");
+const mapCatalog = await mapResponse.json();
+let route = classicRoute;
+let currentMap = "classic";
+let proceduralTrack = null;
+let classicColliders = [];
+function buildRouteMetrics() {
   const segments = [];
   let total = 0;
   for (let i = 0; i < route.length; i++) {
@@ -81,7 +88,8 @@ const routeMetrics = (() => {
     total += length;
   }
   return { segments, length: total };
-})();
+}
+let routeMetrics = buildRouteMetrics();
 const carDimensions = { halfWidth: 1.1, halfLength: 2.0 };
 const checkpointSpacing = 14;
 const mapColliders = [];
@@ -217,6 +225,7 @@ new GLTFLoader().load("/assets/race-track.glb?v=car-models-5", (gltf) => {
     const kerb = /(?:blue|red)[ -]white apex kerb/.test(name);
     mapColliders.push({ x: center.x, y: center.y, halfWidth: Math.max(kerb ? 0.38 : 0.22, size.x / 2), halfLength: Math.max(kerb ? 0.38 : 0.22, size.y / 2) });
   });
+  classicColliders = mapColliders.slice();
   if (pendingRaceSession) setRaceSession(pendingRaceSession);
   track.traverse((object) => {
     if (object.name.toLowerCase().includes("racer")) object.visible = false;
@@ -265,12 +274,65 @@ function resetRace(startImmediately = false) {
   updateHud();
 }
 
+function selectRaceMap(name = "classic") {
+  if (currentMap === name) return;
+  if (proceduralTrack) {
+    scene.remove(proceduralTrack);
+    proceduralTrack.traverse(object => {
+      object.geometry?.dispose();
+      if (object.material) object.material.dispose();
+    });
+    proceduralTrack = null;
+  }
+  currentMap = name;
+  const bestLap = Number(localStorage.getItem(name === "classic" ? "race-best-ms" : `race-best-ms-${name}`)) || 0;
+  bestLabel.textContent = bestLap ? formatTime(bestLap) : "--:--.--";
+  const definition = mapCatalog.races[name];
+  route = definition ? definition.route : classicRoute;
+  routeMetrics = buildRouteMetrics();
+  track.visible = !definition;
+  mapColliders.splice(0, mapColliders.length, ...(definition ? [] : classicColliders));
+  if (!definition) return;
+  const group = new THREE.Group();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ color: definition.ground, roughness: 1 }));
+  ground.position.z = -0.15;
+  group.add(ground);
+  for (const segment of routeMetrics.segments) {
+    const dx = segment.b[0] - segment.a[0], dy = segment.b[1] - segment.a[1];
+    const angle = Math.atan2(dy, dx);
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(segment.length + 0.5, 12), new THREE.MeshStandardMaterial({ color: definition.road, roughness: 0.95 }));
+    road.position.set((segment.a[0] + segment.b[0]) / 2, (segment.a[1] + segment.b[1]) / 2, 0);
+    road.rotation.z = angle;
+    group.add(road);
+    const bend = new THREE.Mesh(new THREE.CircleGeometry(6, 20), new THREE.MeshStandardMaterial({ color: definition.road }));
+    bend.position.set(...segment.a, 0.005);
+    group.add(bend);
+    for (let distance = 3; distance < segment.length - 2; distance += 6) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.15), new THREE.MeshBasicMaterial({ color: 0xe8dfbd }));
+      dash.position.set(segment.a[0] + dx / segment.length * distance, segment.a[1] + dy / segment.length * distance, 0.025);
+      dash.rotation.z = angle;
+      group.add(dash);
+    }
+    const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 2, 6), new THREE.MeshStandardMaterial({ color: name === "canyon" ? 0xc55d38 : 0x46b9bc }));
+    marker.rotation.x = Math.PI / 2;
+    marker.position.set(segment.a[0] - dy / segment.length * 9, segment.a[1] + dx / segment.length * 9, 1);
+    group.add(marker);
+  }
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  line.position.set(...route[0], 0.035);
+  line.rotation.z = Math.atan2(route[1][1] - route[0][1], route[1][0] - route[0][0]);
+  group.add(line);
+  scene.add(group);
+  proceduralTrack = group;
+}
+
 function setRaceSession({ room, token }) {
   if (!track) {
     pendingRaceSession = { room, token };
     return;
   }
   pendingRaceSession = null;
+  selectRaceMap(room.map);
   const previousRoom = raceRoom;
   const previousRoster = previousRoom?.players.map((player) => player.token).join(":");
   raceRoom = room;
@@ -316,7 +378,7 @@ function updateRaceRoom(room, token) {
   if (!me) return;
   const finishedCount = room.players.filter((player) => player.finished).length;
   roomInfo.hidden = false;
-  roomInfo.textContent = `Комната ${room.code} · ${room.players.length}/${room.maxPlayers} · кругов ${room.laps} · ${room.timeOfDay === "night" ? "ночь" : "день"} · ${room.weather === "rain" ? "дождь" : "сухо"}${room.changingConditions ? " · условия меняются по кругам" : ""}`;
+  roomInfo.textContent = `Комната ${room.code} · ${mapCatalog.races[room.map]?.name || "Классика"} · ${room.players.length}/${room.maxPlayers} · кругов ${room.laps} · ${room.timeOfDay === "night" ? "ночь" : "день"} · ${room.weather === "rain" ? "дождь" : "сухо"}${room.changingConditions ? " · условия меняются по кругам" : ""}`;
   applyConditions(room.timeOfDay === "night", room.weather === "rain");
   renderLeaderboard(room);
   document.querySelector("#race-lap").textContent = `${Math.min(lap, raceLaps)} / ${raceLaps}`;
@@ -630,9 +692,9 @@ function finishRace() {
   running = false;
   raceFinished = true;
   const bestLap = Math.min(...lapTimes);
-  const oldBest = Number(localStorage.getItem("race-best-ms")) || 0;
+  const oldBest = Number(localStorage.getItem(currentMap === "classic" ? "race-best-ms" : `race-best-ms-${currentMap}`)) || 0;
   if (!oldBest || bestLap < oldBest) {
-    localStorage.setItem("race-best-ms", String(Math.round(bestLap)));
+    localStorage.setItem(currentMap === "classic" ? "race-best-ms" : `race-best-ms-${currentMap}`, String(Math.round(bestLap)));
     bestLabel.textContent = formatTime(bestLap);
   }
   message.innerHTML = `ФИНИШ<br><span>${formatTime(elapsed)}</span>`;

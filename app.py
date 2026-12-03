@@ -35,13 +35,25 @@ RACE_ROUTE = [
     (-48, -40),
 ]
 RACE_CHECKPOINT_SPACING = 14.0
+with open(os.path.join(WEB_DIR, "maps.json"), encoding="utf-8") as map_file:
+    GAME_MAPS = json.load(map_file)
+BOT_LEVELS = {
+    "easy": {"reaction": 0.8, "accuracy": 0.38, "speed": 2.1, "headshot": 0.02, "raceSpeed": 12.0},
+    "normal": {"reaction": 0.4, "accuracy": 0.65, "speed": 3.2, "headshot": 0.08, "raceSpeed": 16.0},
+    "hard": {"reaction": 0.18, "accuracy": 0.88, "speed": 4.4, "headshot": 0.18, "raceSpeed": 20.0},
+}
 
 
-def race_route_metrics() -> tuple[list[tuple[float, float, float, float, float]], float]:
+def race_route(map_name="classic"):
+    return GAME_MAPS["races"].get(map_name, {}).get("route", RACE_ROUTE)
+
+
+def race_route_metrics(map_name="classic") -> tuple[list[tuple[float, float, float, float, float]], float]:
     segments = []
     distance = 0.0
-    for index, start in enumerate(RACE_ROUTE):
-        end = RACE_ROUTE[(index + 1) % len(RACE_ROUTE)]
+    route = race_route(map_name)
+    for index, start in enumerate(route):
+        end = route[(index + 1) % len(route)]
         length = math.hypot(end[0] - start[0], end[1] - start[1])
         segments.append((distance, length, start[0], start[1], end[0], end[1]))
         distance += length
@@ -52,9 +64,10 @@ RACE_SEGMENTS, RACE_ROUTE_LENGTH = race_route_metrics()
 RACE_CHECKPOINT_COUNT = int(RACE_ROUTE_LENGTH // RACE_CHECKPOINT_SPACING)
 
 
-def race_route_point(distance: float) -> tuple[float, float, float, float]:
-    distance %= RACE_ROUTE_LENGTH
-    for start_distance, length, ax, ay, bx, by in RACE_SEGMENTS:
+def race_route_point(distance: float, map_name="classic") -> tuple[float, float, float, float]:
+    segments, route_length = race_route_metrics(map_name)
+    distance %= route_length
+    for start_distance, length, ax, ay, bx, by in segments:
         if distance <= start_distance + length:
             progress = (distance - start_distance) / length
             dx, dy = (bx - ax) / length, (by - ay) / length
@@ -62,8 +75,8 @@ def race_route_point(distance: float) -> tuple[float, float, float, float]:
     return *RACE_ROUTE[0], 1.0, 0.0
 
 
-def crossed_race_gate(previous: tuple[float, float], current: tuple[float, float], distance: float) -> bool:
-    gx, gy, dx, dy = race_route_point(distance)
+def crossed_race_gate(previous: tuple[float, float], current: tuple[float, float], distance: float, map_name="classic") -> bool:
+    gx, gy, dx, dy = race_route_point(distance, map_name)
     before = (previous[0] - gx) * dx + (previous[1] - gy) * dy
     after = (current[0] - gx) * dx + (current[1] - gy) * dy
     if before >= 0 or after < 0 or after - before < 1e-6:
@@ -75,10 +88,10 @@ def crossed_race_gate(previous: tuple[float, float], current: tuple[float, float
     return abs(lateral_offset) <= 8.0
 
 
-def nearest_race_route_distance(x: float, y: float) -> tuple[float, float]:
+def nearest_race_route_distance(x: float, y: float, map_name="classic") -> tuple[float, float]:
     best_distance = float("inf")
     best_route_distance = 0.0
-    for start, length, ax, ay, bx, by in RACE_SEGMENTS:
+    for start, length, ax, ay, bx, by in race_route_metrics(map_name)[0]:
         dx, dy = bx - ax, by - ay
         progress = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (length * length)))
         distance = math.hypot(x - (ax + dx * progress), y - (ay + dy * progress))
@@ -88,9 +101,8 @@ def nearest_race_route_distance(x: float, y: float) -> tuple[float, float]:
     return best_distance, best_route_distance
 
 
-def race_start_pose(number: int) -> tuple[float, float, float]:
-    start = RACE_ROUTE[0]
-    following = RACE_ROUTE[1]
+def race_start_pose(number: int, map_name="classic") -> tuple[float, float, float]:
+    start, following = race_route(map_name)[:2]
     heading = math.atan2(following[1] - start[1], following[0] - start[0])
     offset = (max(1, number) - 1) * 2.4
     return (
@@ -100,8 +112,8 @@ def race_start_pose(number: int) -> tuple[float, float, float]:
     )
 
 
-def place_race_player(player: "RacePlayer", number: int) -> None:
-    player.x, player.y, player.heading = race_start_pose(number)
+def place_race_player(player: "RacePlayer", number: int, map_name="classic") -> None:
+    player.x, player.y, player.heading = race_start_pose(number, map_name)
 
 
 @dataclass
@@ -129,6 +141,7 @@ class Room:
 @dataclass
 class RacePlayer:
     token: str
+    is_bot: bool = False
     position: float = 0.0
     x: float = 0.0
     y: float = 0.0
@@ -152,6 +165,10 @@ class RaceRoom:
     code: str
     max_players: int
     laps: int
+    map_name: str = "classic"
+    public: bool = False
+    bot_difficulty: str = "normal"
+    bot_started_at: float = 0.0
     time_of_day: str = "day"
     weather: str = "dry"
     changing_conditions: bool = False
@@ -166,6 +183,7 @@ class RaceRoom:
 
 
 def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
+    update_race_bots(room)
     ranked_players = sorted(
         enumerate(room.players),
         key=lambda item: (not item[1].finished, item[1].elapsed if item[1].elapsed is not None else float("inf"), -item[1].position),
@@ -184,6 +202,9 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
         "code": room.code,
         "maxPlayers": room.max_players,
         "laps": room.laps,
+        "map": room.map_name,
+        "public": room.public,
+        "botDifficulty": room.bot_difficulty,
         "timeOfDay": room.time_of_day,
         "weather": room.weather,
         "startTimeOfDay": room.start_time_of_day,
@@ -197,6 +218,7 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
         "players": [
             {
                 "number": index + 1,
+                "bot": player.is_bot,
                 "token": player.token if player.token == token else None,
                 "position": player.position,
                 "x": player.x,
@@ -222,6 +244,37 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
 
 def find_race_player(room: RaceRoom, token: str) -> RacePlayer | None:
     return next((player for player in room.players if player.token == token), None)
+
+
+def update_race_bots(room: RaceRoom) -> None:
+    if not room.started or room.closed:
+        return
+    now = time.monotonic()
+    if not room.bot_started_at:
+        room.bot_started_at = now
+    duration = now - room.bot_started_at
+    if any(p.is_bot and not p.finished for p in room.players):
+        room.revision += 1
+    _, length = race_route_metrics(room.map_name)
+    for index, player in enumerate(room.players):
+        if not player.is_bot or player.finished:
+            continue
+        pace = BOT_LEVELS[room.bot_difficulty]["raceSpeed"] * (0.96 + index * 0.008)
+        player.position = min(length * room.laps, max(0, duration - 0.8) * pace)
+        player.x, player.y, dx, dy = race_route_point(player.position, room.map_name)
+        start_offset = index * 2.4 * max(0.0, 1.0 - duration / 3.0)
+        player.x -= dy * start_offset
+        player.y += dx * start_offset
+        player.heading = math.atan2(dy, dx)
+        player.speed = pace
+        player.state_sequence += 1
+        player.completed_laps = min(room.laps, int(player.position / length))
+        if player.position >= length * room.laps:
+            player.finished = True
+            player.elapsed = (length * room.laps / pace + 0.8) * 1000
+            player.best_lap = length / pace * 1000
+            player.speed = 0
+            player.ready = True
 
 
 def make_code() -> str:
@@ -312,17 +365,45 @@ def health():
     return jsonify({"status": "ok"})
 
 
+@app.get("/api/public-rooms")
+def public_rooms():
+    game = request.args.get("game", "racing")
+    if game not in ("racing", "shooter"):
+        return jsonify({"error": "Неизвестная игра"}), 400
+    with rooms_lock:
+        available = []
+        collection = races if game == "racing" else shooter_rooms
+        for room in collection.values():
+            if not room.public or len(room.players) >= room.max_players:
+                continue
+            if game == "racing" and (room.closed or room.started):
+                continue
+            available.append({"code": room.code, "players": len(room.players),
+                              "maxPlayers": room.max_players, "map": room.map_name,
+                              "mode": getattr(room, "mode", "race"),
+                              "bots": sum(p.is_bot for p in room.players),
+                              "botDifficulty": room.bot_difficulty})
+        return jsonify({"rooms": available[:100]})
+
+
 @app.post("/api/races")
 def create_race():
     payload = request.get_json(silent=True) or {}
     try:
         max_players = int(payload.get("maxPlayers", 2))
         laps = int(payload.get("laps", 3))
+        bots = int(payload.get("bots", 0))
     except (TypeError, ValueError):
         return jsonify({"error": "Некорректные настройки гонки"}), 400
     time_of_day = payload.get("timeOfDay", "day")
     weather = payload.get("weather", "dry")
     changing_conditions = bool(payload.get("changingConditions", False))
+    map_name = payload.get("map", "classic")
+    difficulty = payload.get("botDifficulty", "normal")
+    if map_name not in ("classic", *GAME_MAPS["races"]) or difficulty not in BOT_LEVELS:
+        return jsonify({"error": "Неизвестная карта или сложность ботов"}), 400
+    if not 0 <= bots < max_players:
+        return jsonify({"error": "Оставьте хотя бы одно место для игрока"}), 400
     if not 1 <= max_players <= 8 or not 1 <= laps <= 5:
         return jsonify({"error": "Участников: 1–8, кругов: 1–5"}), 400
     if time_of_day not in ("day", "night") or weather not in ("dry", "rain"):
@@ -339,10 +420,19 @@ def create_race():
             code = make_code()
         token = secrets.token_urlsafe(16)
         room = RaceRoom(code=code, max_players=max_players, laps=laps, time_of_day=time_of_day, weather=weather, changing_conditions=changing_conditions, start_time_of_day=time_of_day, start_weather=weather)
+        room.map_name = map_name
+        room.public = payload.get("public") is True
+        room.bot_difficulty = difficulty
         player = RacePlayer(token=token)
-        place_race_player(player, 1)
+        place_race_player(player, 1, room.map_name)
         room.players.append(player)
-        room.started = max_players == 1
+        for index in range(bots):
+            bot = RacePlayer(token=f"bot-{index}", is_bot=True, ready=True)
+            place_race_player(bot, len(room.players) + 1, room.map_name)
+            room.players.append(bot)
+        room.started = len(room.players) == max_players
+        if room.started:
+            room.bot_started_at = time.monotonic()
         races[code] = room
         return jsonify({"room": race_room_view(room, token), "playerToken": token}), 201
 
@@ -359,10 +449,11 @@ def join_race(code: str):
             return jsonify({"error": "Гонка уже началась или комната заполнена"}), 409
         token = secrets.token_urlsafe(16)
         player = RacePlayer(token=token)
-        place_race_player(player, len(room.players) + 1)
+        place_race_player(player, len(room.players) + 1, room.map_name)
         room.players.append(player)
         if len(room.players) == room.max_players:
             room.started = True
+            room.bot_started_at = time.monotonic()
         room.revision += 1
         race_revision_changed.notify_all()
         return jsonify({"room": race_room_view(room, token), "playerToken": token})
@@ -411,8 +502,11 @@ def update_race_state(code: str):
         x = max(-1000.0, min(values["x"], 1000.0))
         y = max(-1000.0, min(values["y"], 1000.0))
         now = time.monotonic()
+        route = race_route(room.map_name)
+        _, route_length = race_route_metrics(room.map_name)
+        checkpoint_count = int(route_length // RACE_CHECKPOINT_SPACING)
         if player.last_state_x is None or player.last_state_y is None:
-            if math.hypot(x - RACE_ROUTE[0][0], y - RACE_ROUTE[0][1]) > 20.0:
+            if math.hypot(x - route[0][0], y - route[0][1]) > 20.0:
                 return jsonify({"error": "Автомобиль должен стартовать с линии старта"}), 400
             player.last_state_x, player.last_state_y = x, y
         else:
@@ -423,30 +517,30 @@ def update_race_state(code: str):
 
             previous = (player.last_state_x, player.last_state_y)
             current = (x, y)
-            nearest_distance, nearest_route_distance = nearest_race_route_distance(x, y)
+            nearest_distance, nearest_route_distance = nearest_race_route_distance(x, y, room.map_name)
             # Keep publishing cars that leave the track, but only award route
             # progress and checkpoints while they are close to the circuit.
             if nearest_distance <= 8.5:
                 for _ in range(2):
-                    if player.next_checkpoint < RACE_CHECKPOINT_COUNT:
+                    if player.next_checkpoint < checkpoint_count:
                         gate_distance = (player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING
-                        if not crossed_race_gate(previous, current, gate_distance):
+                        if not crossed_race_gate(previous, current, gate_distance, room.map_name):
                             break
                         player.next_checkpoint += 1
                     else:
-                        if not crossed_race_gate(previous, current, 0.0):
+                        if not crossed_race_gate(previous, current, 0.0, room.map_name):
                             break
                         player.completed_laps += 1
                         player.next_checkpoint = 0
 
-                lap_base = player.completed_laps * RACE_ROUTE_LENGTH
-                gate_progress = lap_base + min(player.next_checkpoint * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH)
-                route_progress = nearest_route_distance + round((gate_progress - nearest_route_distance) / RACE_ROUTE_LENGTH) * RACE_ROUTE_LENGTH
+                lap_base = player.completed_laps * route_length
+                gate_progress = lap_base + min(player.next_checkpoint * RACE_CHECKPOINT_SPACING, route_length)
+                route_progress = nearest_route_distance + round((gate_progress - nearest_route_distance) / route_length) * route_length
                 progress_start = lap_base + player.next_checkpoint * RACE_CHECKPOINT_SPACING
-                progress_end = lap_base + min((player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING, RACE_ROUTE_LENGTH) + 2.5
+                progress_end = lap_base + min((player.next_checkpoint + 1) * RACE_CHECKPOINT_SPACING, route_length) + 2.5
                 if progress_start - 2.5 <= route_progress <= progress_end:
                     lap_progress = max(0.0, route_progress - lap_base)
-                    player.position = lap_base + min(lap_progress, RACE_ROUTE_LENGTH)
+                    player.position = lap_base + min(lap_progress, route_length)
             player.last_state_x, player.last_state_y = current
         player.last_state_at = now
         player.x = x
@@ -609,13 +703,13 @@ def ready_race(code: str):
             room.started = True
             for index, current in enumerate(room.players, start=1):
                 current.position = 0.0
-                place_race_player(current, index)
+                place_race_player(current, index, room.map_name)
                 current.speed = 0.0
                 current.steering = 0.0
                 current.finished = False
                 current.elapsed = None
                 current.best_lap = None
-                current.ready = False
+                current.ready = current.is_bot
                 current.next_checkpoint = 0
                 current.completed_laps = 0
                 current.last_state_x = None
@@ -625,6 +719,7 @@ def ready_race(code: str):
             room.time_of_day = room.start_time_of_day
             room.weather = room.start_weather
             room.condition_lap = 0
+            room.bot_started_at = time.monotonic()
         room.revision += 1
         race_revision_changed.notify_all()
         return jsonify({"room": race_room_view(room, token)})
@@ -640,7 +735,7 @@ def leave_race(code: str):
         if find_race_player(room, token) is None:
             return jsonify({"error": "Игрок не найден"}), 403
         room.players = [player for player in room.players if player.token != token]
-        if not room.players:
+        if not any(not player.is_bot for player in room.players):
             del races[code]
             for old_ticket, (ticket_code, _, _) in list(race_event_tickets.items()):
                 if ticket_code == code:
@@ -899,6 +994,8 @@ class ShooterPlayer:
     bot_waypoint: tuple[float, float] = (0.0, 0.0)
     next_think: float = 0.0
     last_tick: float = 0.0
+    acquired_target: str = ""
+    acquired_at: float = 0.0
 
 
 @dataclass
@@ -907,6 +1004,8 @@ class ShooterRoom:
     mode: str
     max_players: int
     map_name: str = "factory"
+    public: bool = False
+    bot_difficulty: str = "normal"
     players: list[ShooterPlayer] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     event_seq: int = 0
@@ -916,9 +1015,13 @@ class ShooterRoom:
     bot_counter: int = 0
 
 
-def shooter_map_data() -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float, float, float, float]]]:
+def shooter_map_data(map_name="factory") -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float, float, float, float]]]:
     """Точки спавна и коллайдеры карты (glTF-координаты)."""
     global _shooter_spawns, _shooter_boxes
+    if map_name in GAME_MAPS["shooter"]:
+        data = GAME_MAPS["shooter"][map_name]
+        return ([(s["x"], s["y"], s["z"]) for s in data["spawns"]],
+                [tuple(b["min"] + b["max"]) for b in data["boxes"]])
     if _shooter_spawns is None or _shooter_boxes is None:
         spawns: list[tuple[float, float, float]] = []
         boxes: list[tuple[float, float, float, float, float, float]] = []
@@ -959,7 +1062,7 @@ def shooter_add_event(room: ShooterRoom, event_kind: str, **payload: Any) -> dic
 
 
 def shooter_pick_spawn(room: ShooterRoom, player: ShooterPlayer) -> tuple[float, float, float]:
-    spawns, _ = shooter_map_data()
+    spawns, _ = shooter_map_data(room.map_name)
     if not spawns:
         return (0.0, 0.0, 0.0)
     enemies = [
@@ -1045,8 +1148,8 @@ def shooter_ray_box(origin: tuple[float, float, float], direction: tuple[float, 
 
 
 def shooter_has_line_of_sight(origin: tuple[float, float, float],
-                              target: tuple[float, float, float]) -> bool:
-    _, boxes = shooter_map_data()
+                              target: tuple[float, float, float], map_name="factory") -> bool:
+    _, boxes = shooter_map_data(map_name)
     dx = target[0] - origin[0]
     dy = target[1] - origin[1]
     dz = target[2] - origin[2]
@@ -1062,6 +1165,8 @@ def shooter_has_line_of_sight(origin: tuple[float, float, float],
 
 
 def shooter_update_bots(room: ShooterRoom, now: float) -> None:
+    level = BOT_LEVELS[room.bot_difficulty]
+    _, boxes = shooter_map_data(room.map_name)
     for bot in room.players:
         if not bot.is_bot:
             continue
@@ -1083,13 +1188,16 @@ def shooter_update_bots(room: ShooterRoom, now: float) -> None:
             distance = math.dist((bot.x, bot.z), (other.x, other.z))
             if distance > 55.0:
                 continue
-            if not shooter_has_line_of_sight((bot.x, bot.y + 1.5, bot.z), (other.x, other.y + 1.2, other.z)):
+            if not shooter_has_line_of_sight((bot.x, bot.y + 1.5, bot.z), (other.x, other.y + 1.2, other.z), room.map_name):
                 continue
             if distance < best:
                 best = distance
                 target = other
 
         if target is not None:
+            if bot.acquired_target != target.token:
+                bot.acquired_target = target.token
+                bot.acquired_at = now
             dx = target.x - bot.x
             dz = target.z - bot.z
             dy = (target.y + 1.2) - (bot.y + 1.5)
@@ -1098,11 +1206,11 @@ def shooter_update_bots(room: ShooterRoom, now: float) -> None:
             bot.pitch = math.atan2(dy, max(0.01, planar))
             spec = SHOOTER_WEAPONS.get(bot.weapon, SHOOTER_WEAPONS["Rifle"])
             interval = 60.0 / spec["rpm"]
-            if now - bot.last_shot >= interval * random.uniform(1.3, 2.4):
+            if now - bot.acquired_at >= level["reaction"] and now - bot.last_shot >= max(interval, level["reaction"] * 0.55):
                 bot.last_shot = now
-                accuracy = max(0.12, 0.8 - best / 70.0)
+                accuracy = max(0.05, level["accuracy"] - best / 100.0)
                 if random.random() < accuracy:
-                    headshot = random.random() < 0.16
+                    headshot = random.random() < level["headshot"]
                     damage = spec["damage"] * random.uniform(0.65, 1.05)
                     if headshot:
                         damage *= spec["headshot"]
@@ -1111,9 +1219,9 @@ def shooter_update_bots(room: ShooterRoom, now: float) -> None:
                                       yaw=bot.yaw, pitch=bot.pitch, weapon=bot.weapon)
             # сближаемся, если цель далеко
             if best > 16.0:
-                bot.x += (dx / max(0.01, planar)) * 2.4 * elapsed
-                bot.z += (dz / max(0.01, planar)) * 2.4 * elapsed
+                shooter_move_bot(bot, dx, dz, level["speed"] * elapsed, boxes)
         else:
+            bot.acquired_target = ""
             if now >= bot.next_think or math.dist((bot.x, bot.z), bot.bot_waypoint) < 1.5:
                 bot.bot_waypoint = (random.uniform(-46.0, 46.0), random.uniform(-46.0, 46.0))
                 bot.next_think = now + random.uniform(4.0, 9.0)
@@ -1121,12 +1229,25 @@ def shooter_update_bots(room: ShooterRoom, now: float) -> None:
             dz = bot.bot_waypoint[1] - bot.z
             distance = math.hypot(dx, dz)
             if distance > 0.3:
-                bot.x += dx / distance * 3.2 * elapsed
-                bot.z += dz / distance * 3.2 * elapsed
+                shooter_move_bot(bot, dx, dz, level["speed"] * elapsed, boxes)
                 bot.yaw = math.atan2(-dx, -dz)
 
         bot.x = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, bot.x))
         bot.z = max(-SHOOTER_MAP_HALF, min(SHOOTER_MAP_HALF, bot.z))
+
+
+def shooter_move_bot(bot, dx, dz, distance, boxes):
+    length = max(0.001, math.hypot(dx, dz))
+    moved = False
+    for axis, delta in (("x", dx / length * distance), ("z", dz / length * distance)):
+        x = bot.x + (delta if axis == "x" else 0)
+        z = bot.z + (delta if axis == "z" else 0)
+        if not any(b[1] < bot.y + 1.78 and b[4] > bot.y + 0.05 and
+                   b[0] - 0.4 < x < b[3] + 0.4 and b[2] - 0.4 < z < b[5] + 0.4 for b in boxes):
+            setattr(bot, axis, getattr(bot, axis) + delta)
+            moved = True
+    if not moved:
+        bot.next_think = 0
 
 
 def shooter_room_view(room: ShooterRoom, token: str, since_seq: int = 0) -> dict[str, Any]:
@@ -1165,6 +1286,8 @@ def shooter_room_view(room: ShooterRoom, token: str, since_seq: int = 0) -> dict
         "mode": room.mode,
         "maxPlayers": room.max_players,
         "map": room.map_name,
+        "public": room.public,
+        "botDifficulty": room.bot_difficulty,
         "players": players,
         "teamScores": team_scores,
         "events": [event for event in room.events if event["seq"] > since_seq],
@@ -1215,6 +1338,10 @@ def shooter_add_player(room: ShooterRoom, name: str, is_bot: bool = False) -> Sh
 @app.post("/api/shooter/rooms")
 def create_shooter_room():
     payload = request.get_json(silent=True) or {}
+    map_name = payload.get("map", "factory")
+    difficulty = payload.get("botDifficulty", "normal")
+    if map_name not in ("factory", *GAME_MAPS["shooter"]) or difficulty not in BOT_LEVELS:
+        return jsonify({"error": "Неизвестная карта или сложность ботов"}), 400
     mode = str(payload.get("mode", "team")).strip().lower()
     if mode not in SHOOTER_MODES:
         return jsonify({"error": "Режим должен быть team или ffa"}), 400
@@ -1239,6 +1366,7 @@ def create_shooter_room():
             code = make_code()
         now = time.time()
         room = ShooterRoom(code=code, mode=mode, max_players=max_players,
+                           map_name=map_name, public=payload.get("public") is True, bot_difficulty=difficulty,
                            created_at=now, round_ends_at=now + SHOOTER_ROUND_TIME)
         player = shooter_add_player(room, player_name)
         for _ in range(bots):

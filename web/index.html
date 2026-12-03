@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#171923">
     <title>Игры с друзьями</title>
-    <link rel="stylesheet" href="/styles.css?v=race-lobby-4">
-    <script src="/game.js?v=race-http-sync-11" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=maps-public-12">
+    <script src="/game.js?v=maps-public-12" defer></script>
     <script type="importmap">
       {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
     </script>
@@ -94,6 +94,10 @@
           <label>Свой код комнаты <input id="race-custom-code" maxlength="64" placeholder="Необязательно"></label>
           <label>Количество участников (включая вас) <input id="race-player-count" type="number" min="1" max="8" value="2" required></label>
           <label>Количество кругов <input id="race-lap-count" type="number" min="1" max="5" value="3" required></label>
+          <label>Карта <select id="race-map"><option value="classic">Классика</option><option value="harbor">Портовый спринт</option><option value="canyon">Каньон</option></select></label>
+          <label>Ботов <input id="race-bot-count" type="number" min="0" max="7" value="0" required></label>
+          <label>Сложность ботов <select id="race-bot-difficulty"><option value="easy">Лёгкая</option><option value="normal" selected>Средняя</option><option value="hard">Сложная</option></select></label>
+          <label class="race-checkbox"><input id="race-public" type="checkbox"> Открытая комната — показывать в списке</label>
           <label>Время суток <select id="race-time-of-day"><option value="day">День</option><option value="night">Ночь</option></select></label>
           <label>Погода <select id="race-weather"><option value="dry">Сухо</option><option value="rain">Дождь</option></select></label>
           <label class="race-checkbox"><input id="race-changing-conditions" type="checkbox"> Менять условия во время гонки</label>
@@ -104,6 +108,7 @@
           <button type="submit">Подключиться</button>
         </form>
         <p id="race-lobby-status" class="hint" aria-live="polite"></p>
+        <section class="public-rooms" aria-label="Открытые гоночные комнаты"><div class="public-rooms-head"><h2>Открытые комнаты</h2><button type="button" id="race-refresh-rooms">Обновить</button></div><div id="race-public-rooms" aria-live="polite"></div></section>
       </section>
 
       <section id="shooter-lobby" class="card" hidden>
@@ -117,6 +122,9 @@
           <label>Имя игрока <input id="shooter-player-name" maxlength="16" placeholder="Игрок"></label>
           <label>Участников в комнате <input id="shooter-player-count" type="number" min="2" max="16" value="8" required></label>
           <label>Ботов <input id="shooter-bot-count" type="number" min="0" max="15" value="3" required></label>
+          <label>Карта <select id="shooter-map"><option value="factory">Завод</option><option value="depot">Контейнерный терминал</option><option value="courtyard">Песчаный двор</option></select></label>
+          <label>Сложность ботов <select id="shooter-bot-difficulty"><option value="easy">Лёгкая</option><option value="normal" selected>Средняя</option><option value="hard">Сложная</option></select></label>
+          <label class="race-checkbox"><input id="shooter-public" type="checkbox"> Открытая комната — показывать в списке</label>
           <button type="submit">Создать комнату</button>
         </form>
         <form id="shooter-join-form" hidden>
@@ -125,6 +133,7 @@
           <button type="submit">Подключиться</button>
         </form>
         <p id="shooter-lobby-status" class="hint" aria-live="polite"></p>
+        <section class="public-rooms" aria-label="Открытые комнаты шутера"><div class="public-rooms-head"><h2>Открытые комнаты</h2><button type="button" id="shooter-refresh-rooms">Обновить</button></div><div id="shooter-public-rooms" aria-live="polite"></div></section>
       </section>
 
       <section id="shooter" class="shooter" hidden aria-label="Шутер от первого лица">
@@ -139,6 +148,7 @@
           </div>
           <div class="shooter-killfeed" id="shooter-killfeed"></div>
           <div class="shooter-crosshair" id="shooter-crosshair"><i></i><i></i><i></i><i></i></div>
+          <div id="shooter-scope-overlay" class="shooter-scope-overlay" hidden><span></span></div>
           <div class="shooter-hitmarker" id="shooter-hitmarker">✕</div>
           <div class="shooter-hud-bottom">
             <div class="shooter-health">
@@ -163,7 +173,8 @@
         <div class="shooter-touch" aria-label="Управление">
           <div class="shooter-joystick" id="shooter-joystick"><i id="shooter-joystick-knob"></i></div>
           <div class="shooter-touch-buttons">
-            <button id="shooter-scope" type="button" aria-label="Прицел">◎</button>
+             <button id="shooter-scope" type="button" aria-label="Прицел">◎</button>
+            <button id="shooter-frag-button" type="button" aria-label="Осколочная граната">✹</button>
             <button id="shooter-smoke-button" type="button" aria-label="Дымовая граната">☁</button>
             <button id="shooter-reload" type="button" aria-label="Перезарядка">⟳</button>
             <button id="shooter-jump" type="button" aria-label="Прыжок">⤴</button>
