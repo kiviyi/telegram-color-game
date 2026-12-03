@@ -38,6 +38,9 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 #party-players { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
 #party-players li { border-radius: 8px; padding: 8px 12px; background: #353a49; }
 #party-leave { margin-top: 20px; background: #9b3f52; }
+#party-championship { border-top: 1px solid #353a49; padding: 10px 0; }
+#party-standings li { padding: 4px 0; }
+#party-history { color: #aeb7c5; font-size: .85rem; }
 .coming-label { color: #aeb7c5; font-size: .82rem; }
 .racing { width: 100%; margin-top: 14px; overflow: hidden; border: 1px solid #38414a; border-radius: 10px; background: #171d20; }
 .race-room-info { padding: 10px 16px; border-bottom: 1px solid #38414a; color: #bfcac2; font-size: .86rem; }

@@ -36,12 +36,125 @@ class Party:
     game_code: str = ""
     revision: int = 0
     updated_at: float = field(default_factory=time.time)
+    championship: bool = False
+    scores: dict[str, int] = field(default_factory=dict)
+    game_tokens: dict[str, str] = field(default_factory=dict)
+    scored_games: set[str] = field(default_factory=set)
+    history: list[dict] = field(default_factory=list)
 
 
 def party_view(party: Party, token: str) -> dict[str, Any]:
+    party_collect_result(party)
     return {"code": party.code, "players": list(party.members.values()),
             "host": token == party.host, "game": party.game,
-            "gameCode": party.game_code, "revision": party.revision}
+            "gameCode": party.game_code, "revision": party.revision,
+            "championship": party.championship,
+            "standings": [{"name": name, "points": party.scores.get(member, 0)}
+                          for member, name in sorted(party.members.items(), key=lambda item: (-party.scores.get(item[0], 0), item[1]))],
+            "history": party.history[-8:]}
+
+
+def party_collect_result(party: Party) -> None:
+    if not party.championship or not party.game_code or party.game_code in party.scored_games or len(party.game_tokens) != len(party.members):
+        return
+    code = party.game_code
+    participants = party.game_tokens
+    ranks = []
+    if party.game == "color-track":
+        match = rooms.get(code)
+        if not match or not match.winner or len(participants) < 2:
+            return
+        ranks = [(member, 1 if match.winner == game_token else 2) for member, game_token in participants.items()]
+    elif party.game == "racing":
+        match = races.get(code)
+        if not match or not match.started or not all(p.finished for p in match.players) or len(participants) < 2 or any(game_token not in {p.token for p in match.players} for game_token in participants.values()):
+            return
+        positions = {p.token: place for place, p in enumerate(sorted(match.players, key=lambda p: p.elapsed if p.elapsed is not None else float("inf")), 1)}
+        ranks = [(member, positions[game_token]) for member, game_token in participants.items() if game_token in positions]
+    elif party.game == "shooter":
+        match = shooter_rooms.get(code)
+        if not match or len(participants) < 2 or any(game_token not in {p.token for p in match.players} for game_token in participants.values()):
+            return
+        round_event = next((event for event in reversed(match.events) if event["kind"] == "round"), None)
+        if not round_event or round_event.get("time", 0) < party.updated_at or any(game_token not in round_event["scores"] for game_token in participants.values()):
+            return
+        scores = round_event["scores"]
+        positions = {game_token: 1 + sum(score > scores.get(game_token, 0) for score in scores.values())
+                     for game_token in participants.values() if game_token in scores}
+        ranks = [(member, positions[game_token]) for member, game_token in participants.items() if game_token in positions]
+    elif party.game == "bomber":
+        match = bomber_rooms.get(code)
+        if not match or not match.winner or len(participants) < 2 or any(game_token not in match.players for game_token in participants.values()):
+            return
+        ranks = [(member, 0 if match.winner == "Ничья" else 1 if match.players[game_token]["alive"] else 2)
+                 for member, game_token in participants.items() if game_token in match.players]
+    if len(ranks) < 2:
+        return
+    awards = []
+    for member, place in ranks:
+        points = 3 if place == 1 else 1 if place == 2 else 0
+        party.scores[member] = party.scores.get(member, 0) + points
+        awards.append({"name": party.members[member], "points": points})
+    party.history.append({"game": party.game, "awards": awards})
+    party.scored_games.add(code)
+    party.revision += 1
+
+
+@app.post("/api/parties/<code>/championship")
+def party_championship(code):
+    data = request.get_json(silent=True) or {}
+    with rooms_lock:
+        party = parties.get(code)
+        if not party or party.host != data.get("playerToken"):
+            return jsonify({"error": "Чемпионатом управляет ведущий"}), 403
+        if data.get("active") is True:
+            if party.championship:
+                return jsonify({"error": "Чемпионат уже идёт"}), 409
+            party.championship = True
+            party.scores = {member: 0 for member in party.members}
+            party.history.clear()
+            party.scored_games.clear()
+            party.game_tokens.clear()
+            party.game = ""
+            party.game_code = ""
+        elif data.get("active") is False:
+            if not party.championship:
+                return jsonify({"error": "Чемпионат не начат"}), 409
+            party_collect_result(party)
+            party.championship = False
+        else:
+            return jsonify({"error": "Неверный режим"}), 400
+        party.revision += 1
+        return jsonify({"party": party_view(party, data["playerToken"])})
+
+
+@app.post("/api/parties/<code>/register")
+def party_register(code):
+    data = request.get_json(silent=True) or {}
+    with rooms_lock:
+        party = parties.get(code)
+        member = data.get("playerToken")
+        game_token = data.get("gameToken")
+        if not party or not party.championship or member not in party.members or not party.game_code or party.game_code in party.scored_games:
+            return jsonify({"error": "Участник не найден"}), 403
+        if member == party.host and party.game_tokens.get(member) != game_token:
+            return jsonify({"error": "Ведущий уже зарегистрирован"}), 403
+        if party.game == "color-track":
+            match = rooms.get(party.game_code)
+            valid = match and any(p.token == game_token for p in match.players)
+        elif party.game == "racing":
+            match = races.get(party.game_code)
+            valid = match and any(p.token == game_token and not p.is_bot for p in match.players)
+        elif party.game == "shooter":
+            match = shooter_rooms.get(party.game_code)
+            valid = match and any(p.token == game_token and not p.is_bot for p in match.players)
+        else:
+            match = bomber_rooms.get(party.game_code)
+            valid = match and game_token in match.players and not match.players[game_token]["bot"]
+        if not valid or (game_token in party.game_tokens.values() and party.game_tokens.get(member) != game_token):
+            return jsonify({"error": "Игрок не найден в матче"}), 403
+        party.game_tokens[member] = game_token
+        return jsonify({"party": party_view(party, member)})
 
 
 @app.post("/api/parties")
@@ -65,6 +178,8 @@ def join_party(code):
         if len(party.members) >= 8:
             return jsonify({"error": "Компания заполнена"}), 409
         token = secrets.token_urlsafe(16)
+        if party.championship:
+            return jsonify({"error": "Дождитесь окончания чемпионата"}), 409
         party.members[token] = name
         party.revision += 1
         party.updated_at = time.time()
@@ -96,6 +211,9 @@ def launch_party(code):
             return jsonify({"error": "Игру выбирает ведущий"}), 403
         if game_name not in ("color-track", "racing", "shooter", "bomber"):
             return jsonify({"error": "Неизвестная игра"}), 400
+        party_collect_result(party)
+        if party.championship and party.game_code and party.game_code not in party.scored_games:
+            return jsonify({"error": "Дождитесь завершения матча перед следующей игрой"}), 409
         if game_name == "color-track" and len(party.members) != 2:
             return jsonify({"error": "Для цветной дорожки нужны ровно два игрока"}), 409
         game_code = str(payload.get("gameCode", ""))
@@ -113,10 +231,11 @@ def launch_party(code):
             valid = game_room is not None and game_room.max_players >= len(party.members) and payload.get("gameToken") in game_room.players
         if not valid:
             return jsonify({"error": "Сначала создайте комнату для всей компании"}), 409
+        party.game_tokens = {token: payload["gameToken"]}
         party.game = game_name
         party.game_code = game_code
-        party.revision += 1
         party.updated_at = time.time()
+        party.revision += 1
         return jsonify({"party": party_view(party, token)})
 
 
@@ -127,7 +246,10 @@ def leave_party(code):
         party = parties.get(code)
         if party is None or token not in party.members:
             return jsonify({"error": "Участник не найден"}), 403
+        party_collect_result(party)
         del party.members[token]
+        party.scores.pop(token, None)
+        party.game_tokens.pop(token, None)
         if not party.members:
             del parties[code]
         else:
@@ -291,6 +413,9 @@ def bomber_action(code):
         player = room.players[token]
         action = data.get("action")
         if action == "restart" and room.winner:
+            for party in parties.values():
+                if party.game == "bomber" and party.game_code == code:
+                    party_collect_result(party)
             room.round += 1
             bomber_reset(room)
         elif action in ("up", "down", "left", "right", "bomb") and room.started and not room.winner and player["alive"]:
@@ -316,6 +441,9 @@ def leave_bomber(code):
         room = bomber_rooms.get(code)
         if room is None or token not in room.players:
             return jsonify({"error": "Игрок не найден"}), 403
+        for party in parties.values():
+            if party.game == "bomber" and party.game_code == code:
+                party_collect_result(party)
         del room.players[token]
         if not any(not p["bot"] for p in room.players.values()):
             del bomber_rooms[code]
@@ -995,6 +1123,9 @@ def ready_race(code: str):
             return jsonify({"error": "Игрок не найден"}), 403
         if room.closed or not all(current.finished for current in room.players):
             return jsonify({"error": "Дождитесь окончания гонки всеми участниками"}), 409
+        for party in parties.values():
+            if party.game == "racing" and party.game_code == code:
+                party_collect_result(party)
         player.ready = True
         if all(current.ready for current in room.players):
             room.round_number += 1
@@ -1032,6 +1163,9 @@ def leave_race(code: str):
             return jsonify({"ok": True})
         if find_race_player(room, token) is None:
             return jsonify({"error": "Игрок не найден"}), 403
+        for party in parties.values():
+            if party.game == "racing" and party.game_code == code:
+                party_collect_result(party)
         room.players = [player for player in room.players if player.token != token]
         if not any(not player.is_bot for player in room.players):
             del races[code]
@@ -1182,6 +1316,9 @@ def ready(code: str):
         if player is None:
             return jsonify({"error": "Игрок не найден"}), 403
         if room.winner:
+            for party in parties.values():
+                if party.game == "color-track" and party.game_code == code:
+                    party_collect_result(party)
             player.ready = True
             if len(room.players) == 2 and all(current.ready for current in room.players):
                 # Both players agreed to continue: return to board setup.
@@ -1200,6 +1337,9 @@ def leave(code: str):
             return jsonify({"error": "Комната не найдена"}), 404
         if find_player(room, token) is None:
             return jsonify({"error": "Игрок не найден"}), 403
+        for party in parties.values():
+            if party.game == "color-track" and party.game_code == code:
+                party_collect_result(party)
         room.players = [player for player in room.players if player.token != token]
         if not room.players:
             del rooms[code]
@@ -1696,6 +1836,9 @@ def leave_shooter_room(code: str):
         room = shooter_rooms.get(code)
         if room is None:
             return jsonify({"ok": True})
+        for party in parties.values():
+            if party.game == "shooter" and party.game_code == code:
+                party_collect_result(party)
         room.players = [player for player in room.players if player.token != token]
         if not any(not player.is_bot for player in room.players):
             shooter_rooms.pop(code, None)
@@ -1843,7 +1986,10 @@ def shooter_state(code: str):
         shooter_update_bots(room, now)
 
         if now >= room.round_ends_at:
-            shooter_add_event(room, "round", scores={player.name: player.score for player in room.players})
+            shooter_add_event(room, "round", scores={player.token: player.score for player in room.players})
+            for party in parties.values():
+                if party.game == "shooter" and party.game_code == code:
+                    party_collect_result(party)
             for current in room.players:
                 current.kills = 0
                 current.deaths = 0
