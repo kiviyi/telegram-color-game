@@ -12,6 +12,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { cue } from "/sound.js?v=audio-14";
 
 const PLAYER = {
   radius: 0.38,
@@ -478,6 +479,7 @@ function fire() {
     return;
   }
   game.ammo -= 1;
+  cue("shot");
   game.cooldown = 60 / weapon.rpm;
 
   game.pending.push({ type: "shot", weapon: game.weapon });
@@ -521,6 +523,7 @@ function reload() {
   game.reloading = weapon.reload;
   game.reloadEnd = performance.now() + weapon.reload * 1000;
   game.pending.push({ type: "reload", weapon: game.weapon });
+  cue("reload");
   updateWeaponHud();
 }
 
@@ -530,6 +533,7 @@ function finishReload() {
 }
 
 function showHitmarker(headshot) {
+  cue("hit");
   dom.hitmarker.classList.toggle("headshot", Boolean(headshot));
   dom.hitmarker.classList.remove("active");
   void dom.hitmarker.offsetWidth;
@@ -784,6 +788,7 @@ function syncRemotePlayers(players) {
     if (player.token === game.token) {
       // локальный игрок: сервер присылает авторитетное здоровье и спавн
       if (game.player.health !== player.health) {
+        if (player.health < game.player.health && player.health > 0) cue("hurt");
         game.player.health = player.health;
         updateHealthHud();
       }

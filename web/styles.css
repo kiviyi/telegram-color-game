@@ -5,6 +5,7 @@ body { margin: 0; min-height: 100vh; padding: max(18px, env(safe-area-inset-top)
 main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1.7rem; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .back-button { background: transparent; color: #aeb7c5; padding: 8px 0; }
+#sound-toggle { font-size: .8rem; white-space: nowrap; }
 .menu-heading { display: flex; justify-content: space-between; align-items: baseline; margin: 30px 0 12px; }
 .menu-heading h2 { margin: 0; font-size: 1.15rem; }
 .menu-heading > span { color: #aeb7c5; font-size: .88rem; }

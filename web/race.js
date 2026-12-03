@@ -1,5 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js";
+import { cue } from "/sound.js?v=audio-14";
 
 const canvas = document.querySelector("#race-canvas");
 const viewport = document.querySelector(".race-viewport");
@@ -689,6 +690,7 @@ function updateHud() {
   speedLabel.textContent = String(Math.round(speed * 10));
 }
 function finishRace() {
+  cue("finish");
   running = false;
   raceFinished = true;
   const bestLap = Math.min(...lapTimes);
@@ -777,6 +779,7 @@ function tick(now) {
         lapTimes.push(elapsed - lapStartedAt);
         lapStartedAt = elapsed;
         lap++;
+        if (lap <= raceLaps) cue("lap");
         nextCheckpoint = 0;
         if (lap > raceLaps) finishRace();
       }

@@ -1,6 +1,15 @@
 const $ = (selector) => document.querySelector(selector);
 const API_BASE = "";
 const api = (path) => `${API_BASE}${path}`;
+import { soundEnabled, setSoundEnabled } from "/sound.js?v=audio-14";
+const soundToggle = document.querySelector("#sound-toggle");
+function updateSoundToggle() {
+  soundToggle.textContent = soundEnabled() ? "Звук: вкл." : "Звук: выкл.";
+  soundToggle.setAttribute("aria-label", soundEnabled() ? "Выключить звук" : "Включить звук");
+  soundToggle.setAttribute("aria-pressed", String(soundEnabled()));
+}
+soundToggle.addEventListener("click", () => { setSoundEnabled(!soundEnabled()); updateSoundToggle(); });
+updateSoundToggle();
 const status = $("#status");
 const gameMenu = $("#game-menu");
 const lobby = $("#lobby");
@@ -216,7 +225,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=maps-public-12").catch((error) => {
+    raceModulePromise = import("/race.js?v=audio-14").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -312,7 +321,7 @@ function openShooter() {
 }
 function loadShooterModule() {
   if (!shooterModulePromise) {
-    shooterModulePromise = import("/shooter.js?v=maps-public-12").catch((error) => {
+    shooterModulePromise = import("/shooter.js?v=audio-14").catch((error) => {
       shooterModulePromise = null;
       throw error;
     });

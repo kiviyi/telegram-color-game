@@ -77,6 +77,11 @@ try {
   await mobile.locator('#shooter-exit').click();
 
   const host = await pageFor();
+  await host.locator('#sound-toggle').click();
+  assert.equal(await host.locator('#sound-toggle').getAttribute('aria-pressed'), 'false');
+  await host.reload();
+  assert.equal(await host.locator('#sound-toggle').getAttribute('aria-pressed'), 'false');
+  await host.locator('#sound-toggle').click();
   const guest = await pageFor();
   await host.locator('#party-name').fill('Ведущий');
   await host.locator('#party-create').click();
