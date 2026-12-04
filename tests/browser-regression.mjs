@@ -63,6 +63,9 @@ try {
   }
   // Re-enter with another map: listeners must not accumulate (scope toggles once).
   await mobile.locator('#shooter-exit').click();
+  assert.equal(await mobile.locator('#shooter-lobby').isVisible(), false);
+  assert.equal(await mobile.locator('#game-menu').isVisible(), true);
+  await mobile.locator('[data-game="shooter"]').click();
   await mobile.locator('#shooter-map').selectOption('courtyard');
   await mobile.locator('#shooter-create-form button[type="submit"]').click();
   await mobile.waitForFunction(() => window.shooterGame?.mapName === 'courtyard' && document.querySelector('#shooter-loading').hidden);
@@ -70,6 +73,7 @@ try {
   await touch(mobile, 'body', 'pointerup', 14);
   assert.equal(await mobile.evaluate(() => shooterGame.scoped), true);
   await mobile.locator('#shooter-exit').click();
+  await mobile.locator('[data-game="shooter"]').click();
   await mobile.locator('#shooter-map').selectOption('factory');
   await mobile.locator('#shooter-create-form button[type="submit"]').click();
   await mobile.waitForFunction(() => window.shooterGame?.mapName === 'factory');
@@ -77,6 +81,19 @@ try {
   await mobile.locator('#shooter-exit').click();
 
   const host = await pageFor();
+  await createShooter(host, 'depot');
+  await host.mouse.move(250, 250);
+  await host.mouse.down({ button: 'right' });
+  const scopedAmmo = await host.evaluate(() => shooterGame.ammo);
+  await host.mouse.down({ button: 'left' });
+  await host.waitForFunction(ammo => shooterGame.scoped && shooterGame.ammo < ammo, scopedAmmo);
+  await host.mouse.up({ button: 'left' });
+  assert.equal(await host.evaluate(() => shooterGame.scoped), true);
+  await host.mouse.up({ button: 'right' });
+  assert.equal(await host.evaluate(() => shooterGame.scoped), false);
+  await host.locator('#shooter-exit').click();
+  await host.locator('#game-menu').waitFor({state:'visible'});
+  assert.equal(await host.locator('#shooter-lobby').isVisible(), false);
   await host.locator('#sound-toggle').click();
   assert.equal(await host.locator('#sound-toggle').getAttribute('aria-pressed'), 'false');
   await host.reload();
@@ -142,6 +159,10 @@ try {
     await host.locator(`#${prefix}-map`).selectOption(game === 'racing' ? 'harbor' : 'depot');
     await host.locator(`#${prefix}-create-form button[type="submit"]`).click();
     await host.locator(game === 'racing' ? '#racing' : '#shooter').waitFor({state:'visible'});
+    if (game === 'racing') {
+      await host.locator('#race-leaderboard').waitFor({state:'visible'});
+      assert.match(await host.locator('#race-leaderboard').textContent(), /Положение в гонке/);
+    }
     const session = await host.evaluate(key => JSON.parse(sessionStorage.getItem(key)), `${prefix}-session`);
     await guest.locator(`[data-game="${game}"]`).click();
     const row = guest.locator('.public-room').filter({hasText: session.code});

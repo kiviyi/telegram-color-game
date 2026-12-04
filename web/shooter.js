@@ -210,7 +210,7 @@ async function loadShooterMap(name = "factory") {
       object.decay = 1.7;
     });
   } else {
-    const maps = await loadJson("/maps.json");
+    const maps = await loadJson("/maps.json?v=maps-controls-16");
     const definition = maps.shooter[name];
     if (!definition) throw new Error("Неизвестная карта");
     collision = definition;
@@ -221,11 +221,55 @@ async function loadShooterMap(name = "factory") {
     root.add(floor);
     for (const entry of definition.boxes) {
       const min = entry.min, max = entry.max;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]), new THREE.MeshStandardMaterial({ color: entry.color, roughness: 0.8 }));
+      const geometry = entry.kind === "dome"
+        ? new THREE.SphereGeometry(6.5, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2)
+        : new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: entry.color, roughness: 0.8 }));
       mesh.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+      if (entry.kind === "dome") mesh.position.y = min[1];
       root.add(mesh);
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: 0x3c4147, transparent: true, opacity: 0.35 }));
       mesh.add(edges);
+      if (name === "depot" && entry.kind !== "crane" && max[1] - min[1] >= 3) {
+        for (let x = min[0] + 0.5; x < max[0]; x += 1.4) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.1, max[1] - min[1] - 0.2, max[2] - min[2] + 0.08), new THREE.MeshStandardMaterial({ color: entry.color, roughness: 0.65, metalness: 0.4 }));
+          rib.position.set(x, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+          root.add(rib);
+        }
+      }
+      if (entry.kind === "column") {
+        for (const y of [min[1] + 0.25, max[1] - 0.25]) {
+          const capital = new THREE.Mesh(new THREE.BoxGeometry(max[0] - min[0] + 0.7, 0.5, max[2] - min[2] + 0.7), new THREE.MeshStandardMaterial({ color: 0xe5c998 }));
+          capital.position.set(mesh.position.x, y, mesh.position.z);
+          // Decorative caps stay within the column's collision footprint.
+          capital.scale.set(0.78, 1, 0.78);
+          root.add(capital);
+        }
+      }
+      if (entry.kind === "planter") {
+        const foliage = new THREE.Mesh(new THREE.SphereGeometry(1.6, 8, 6), new THREE.MeshStandardMaterial({ color: 0x658348 }));
+        foliage.scale.y = 0.5;
+        foliage.position.set(mesh.position.x, max[1] - 0.6, mesh.position.z);
+        root.add(foliage);
+      }
+    }
+    // Ground details give each arena its own landmarks without blocking movement.
+    if (name === "depot") {
+      for (const x of [-39, 39]) {
+        for (let z = -46; z <= 46; z += 5) {
+          const marking = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.015, 2.5), new THREE.MeshStandardMaterial({ color: 0xf0c556 }));
+          marking.position.set(x, 0.012, z);
+          root.add(marking);
+        }
+      }
+    } else {
+      for (let z = -40; z <= 40; z += 4) {
+        for (const x of [-19, 19]) {
+          const tile = new THREE.Mesh(new THREE.BoxGeometry(4, 0.02, 3.7), new THREE.MeshStandardMaterial({ color: z % 8 === 0 ? 0x9fbdaf : 0xe1c591 }));
+          tile.position.set(x, 0.015, z);
+          root.add(tile);
+        }
+      }
     }
     for (const [x, z, width, depth] of [[-52, 0, 1, 104], [52, 0, 1, 104], [0, -52, 104, 1], [0, 52, 104, 1]]) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(width, 4, depth), new THREE.MeshStandardMaterial({ color: definition.ground }));
@@ -1432,8 +1476,8 @@ export async function startShooter(room, token) {
   document.addEventListener("wheel", onMouseWheel, { passive: false });
   dom.canvas.addEventListener("click", onCanvasClick);
   dom.canvas.addEventListener("contextmenu", onContextMenu);
-  dom.canvas.addEventListener("pointerdown", onPointerDown);
-  window.addEventListener("pointerup", onPointerUp);
+  dom.canvas.addEventListener("mousedown", onPointerDown);
+  window.addEventListener("mouseup", onPointerUp);
   setupTouchControls();
 
   updateHealthHud();
@@ -1461,8 +1505,8 @@ export function stopShooter() {
   document.removeEventListener("wheel", onMouseWheel);
   dom.canvas.removeEventListener("click", onCanvasClick);
   dom.canvas.removeEventListener("contextmenu", onContextMenu);
-  dom.canvas.removeEventListener("pointerdown", onPointerDown);
-  window.removeEventListener("pointerup", onPointerUp);
+  dom.canvas.removeEventListener("mousedown", onPointerDown);
+  window.removeEventListener("mouseup", onPointerUp);
   if (document.pointerLockElement === dom.canvas) document.exitPointerLock();
   input.fire = false;
   input.firePressed = false;
@@ -1492,21 +1536,21 @@ function onContextMenu(event) {
 }
 
 function onPointerDown(event) {
-  if (event.pointerType !== "mouse") return;
   if (event.button === 2) {
     game.scoped = true;
     return;
   }
+  if (event.button !== 0) return;
   input.fire = true;
   input.firePressed = true;
 }
 
 function onPointerUp(event) {
-  if (event.pointerType !== "mouse") return;
   if (event.button === 2) {
     game.scoped = false;
     return;
   }
+  if (event.button !== 0) return;
   input.fire = false;
 }
 

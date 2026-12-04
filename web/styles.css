@@ -67,6 +67,8 @@ main { width: min(100%, 800px); margin: auto; } h1 { margin: 8px 0; font-size: 1
 .race-controls button { min-height: 48px; background: #303a3c; font-size: 1.2rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .race-leaderboard { padding: 14px 16px 16px; border-top: 1px solid #38414a; }
 .race-leaderboard h2 { margin: 0 0 10px; font-size: 1rem; }
+.race-leaderboard { overflow-x: auto; }
+.race-leaderboard-you { background: rgba(81, 193, 146, .14); color: #a4f0c8; }
 .race-leaderboard table { width: 100%; border-collapse: collapse; font-size: .82rem; }
 .race-leaderboard th, .race-leaderboard td { padding: 7px 4px; border-bottom: 1px solid #38414a; text-align: right; font-variant-numeric: tabular-nums; }
 .race-leaderboard th:first-child, .race-leaderboard td:first-child, .race-leaderboard th:nth-child(2), .race-leaderboard td:nth-child(2) { text-align: left; }
@@ -119,7 +121,7 @@ form { display: grid; gap: 14px; } label { display: grid; gap: 6px; color: #c4c8
 #shooter-create-form .race-checkbox { display: flex; align-items: center; gap: 9px; }
 #shooter-public { width: 18px; height: 18px; }
 .shooter, .shooter * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.shooter-scope-overlay { position: absolute; inset: 0; background: radial-gradient(circle closest-side, transparent 95%, #101219 100%); }
+.shooter-scope-overlay { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle closest-side, transparent 95%, #101219 100%); }
 .shooter-scope-overlay::before, .shooter-scope-overlay::after { content: ""; position: absolute; background: #171923; }
 .shooter-scope-overlay::before { top: 50%; left: 15%; right: 15%; height: 1px; }
 .shooter-scope-overlay::after { left: 50%; top: 15%; bottom: 15%; width: 1px; }

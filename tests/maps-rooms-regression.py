@@ -71,6 +71,16 @@ def main():
         assert room.players[0].finished, (map_name, room.players[0].next_checkpoint)
 
     distances = []
+    data = client.post('/api/races', json={"maxPlayers": 2}).json
+    ranking_room = app.races[data['room']['code']]
+    client.post(f'/api/races/{ranking_room.code}/join', json={})
+    ranking_room.players[0].position = 10
+    ranking_room.players[0].elapsed = 100
+    ranking_room.players[1].position = 30
+    ranking_room.players[1].elapsed = 200
+    assert [entry['number'] for entry in app.race_room_view(ranking_room)['leaderboard']] == [2, 1]
+    ranking_room.players[0].finished = True
+    assert app.race_room_view(ranking_room)['leaderboard'][0]['number'] == 1
     for difficulty in app.BOT_LEVELS:
         data = client.post('/api/races', json={"maxPlayers": 2, "bots": 1, "botDifficulty": difficulty, "map": "harbor"}).json
         room = app.races[data["room"]["code"]]

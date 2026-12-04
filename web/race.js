@@ -72,7 +72,7 @@ const controls = { left: false, right: false, accelerate: false, brake: false };
 const pointerControls = new Map();
 const keyboardControls = new Map();
 const classicRoute = [[-31,-40],[-15,-40],[5,-40],[28,-40],[45,-38],[55,-30],[59,-20],[55,-9],[46,-3],[38,1],[34,9],[36,16],[43,21],[53,25],[60,33],[60,43],[53,50],[42,53],[30,52],[21,47],[14,39],[8,31],[-1,29],[-12,33],[-21,43],[-31,50],[-43,51],[-53,45],[-59,36],[-59,25],[-53,16],[-43,10],[-35,4],[-33,-4],[-38,-11],[-47,-16],[-57,-23],[-61,-32],[-57,-39],[-48,-40]];
-const mapResponse = await fetch("/maps.json");
+const mapResponse = await fetch("/maps.json?v=maps-controls-16");
 if (!mapResponse.ok) throw new Error("Не удалось загрузить список карт");
 const mapCatalog = await mapResponse.json();
 let route = classicRoute;
@@ -314,10 +314,57 @@ function selectRaceMap(name = "classic") {
       dash.rotation.z = angle;
       group.add(dash);
     }
-    const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 2, 6), new THREE.MeshStandardMaterial({ color: name === "canyon" ? 0xc55d38 : 0x46b9bc }));
-    marker.rotation.x = Math.PI / 2;
-    marker.position.set(segment.a[0] - dy / segment.length * 9, segment.a[1] + dx / segment.length * 9, 1);
-    group.add(marker);
+  }
+  // Test the entire closed circuit, including bends, before placing scenery.
+  const box = (x, y, width, depth, height, color, base = 0) => {
+    if (nearestRoutePoint(x, y).distance < 8 + Math.hypot(width, depth) / 2) return null;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, depth, height), new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+    mesh.position.set(x, y, base + height / 2);
+    group.add(mesh);
+    return mesh;
+  };
+  if (name === "harbor") {
+    // A waterfront loop: docks on the east, container yards inland.
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(43, 210), new THREE.MeshStandardMaterial({ color: 0x287c9b, roughness: 0.25, metalness: 0.35 }));
+    water.position.set(86, 0, -0.05);
+    group.add(water);
+    for (const y of [-42, -8, 26, 60]) {
+      box(78, y, 26, 8, 0.5, 0xb7a58a);
+      box(94, y, 17, 6, 3.5, 0x263746);
+      box(94, y, 9, 4, 2, 0xf0e0bd, 3.5);
+      for (const x of [66, 80]) box(x, y + 5, 1, 1, 4, 0xe8af3f);
+      box(66, y + 5, 1.4, 1.4, 18, 0xe8af3f);
+      box(76, y + 5, 24, 1.4, 1.4, 0xe8af3f, 17);
+    }
+    for (let x = -80; x <= 35; x += 15) {
+      for (let y = -66; y <= 66; y += 15) {
+        const color = [0xc85e3f, 0x377f99, 0xc8a343][Math.abs(x + y) % 3];
+        const container = box(x, y, 10, 5, 3.2, color);
+        if (!container) continue;
+        if ((x + y) % 2 === 0) box(x, y, 10, 5, 3.2, 0x467e8b, 3.2);
+        for (let rib = -4; rib <= 4; rib += 2) box(x + rib, y - 2.55, 0.15, 0.15, 3, 0xdee0ce);
+      }
+    }
+  } else {
+    // A sandstone slalom framed by mesas, layered cliffs and desert plants.
+    for (let x = -90; x <= 90; x += 18) {
+      for (let y = -80; y <= 80; y += 18) {
+        const height = 8 + Math.abs(x * 3 + y * 7) % 17;
+        const mesa = box(x, y, 13, 12, height, 0x9c5034);
+        if (!mesa) continue;
+        box(x, y, 14, 13, 1.3, 0xdd9a61, height * 0.55);
+        box(x, y, 10, 9, 1.6, 0xe9ba7e, height);
+      }
+    }
+    for (let i = 0; i < 54; i++) {
+      const x = Math.sin(i * 13.7) * 78, y = Math.cos(i * 7.3) * 78;
+      box(x, y, 0.9, 0.9, 4, 0x486c44);
+      box(x + 0.9, y, 1.8, 0.6, 0.7, 0x486c44, 2.4);
+    }
+    // Monumental arch outside the racing line, visible from the hairpins.
+    box(-92, -14, 5, 6, 20, 0xb96840);
+    box(-92, 14, 5, 6, 20, 0xb96840);
+    box(-92, 0, 5, 34, 4, 0xda9460, 19);
   }
   const line = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   line.position.set(...route[0], 0.035);
@@ -380,6 +427,7 @@ function updateRaceRoom(room, token) {
   const finishedCount = room.players.filter((player) => player.finished).length;
   roomInfo.hidden = false;
   roomInfo.textContent = `Комната ${room.code} · ${mapCatalog.races[room.map]?.name || "Классика"} · ${room.players.length}/${room.maxPlayers} · кругов ${room.laps} · ${room.timeOfDay === "night" ? "ночь" : "день"} · ${room.weather === "rain" ? "дождь" : "сухо"}${room.changingConditions ? " · условия меняются по кругам" : ""}`;
+  roomInfo.title = mapCatalog.races[room.map]?.feature || "";
   applyConditions(room.timeOfDay === "night", room.weather === "rain");
   renderLeaderboard(room);
   document.querySelector("#race-lap").textContent = `${Math.min(lap, raceLaps)} / ${raceLaps}`;
@@ -532,12 +580,18 @@ function nearestRoutePoint(x, y) {
 }
 
 function renderLeaderboard(room) {
-  if (!room.finished || !room.leaderboard) {
+  if (!room.leaderboard?.length) {
     leaderboard.hidden = true;
     return;
   }
   leaderboard.hidden = false;
-  leaderboardBody.innerHTML = room.leaderboard.map((entry) => `<tr><td>${entry.place}</td><td>Участник ${entry.number}</td><td>${entry.bestLap == null ? "--:--.--" : formatTime(entry.bestLap)}</td><td>${entry.elapsed == null ? "--:--.--" : formatTime(entry.elapsed)}</td></tr>`).join("");
+  leaderboard.querySelector("h2").textContent = room.finished ? "Результаты заезда" : "Положение в гонке";
+  leaderboardBody.innerHTML = room.leaderboard.map((entry) => {
+    const player = room.players.find(player => player.number === entry.number);
+    const me = player?.token === localPlayer?.token;
+    const progress = entry.finished ? "Финиш" : `Круг ${Math.min(room.laps, (player?.completedLaps || 0) + 1)}/${room.laps}`;
+    return `<tr${me ? ' class="race-leaderboard-you"' : ""}><td>${entry.place}</td><td>${player?.bot ? "Бот" : "Участник"} ${entry.number}${me ? " (вы)" : ""}</td><td>${progress}</td><td>${entry.bestLap == null ? "--:--.--" : formatTime(entry.bestLap)}</td><td>${entry.elapsed == null ? "--:--.--" : formatTime(entry.elapsed)}</td></tr>`;
+  }).join("");
 }
 
 function applyConditions(isNight, isWet) {

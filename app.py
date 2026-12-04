@@ -612,7 +612,11 @@ def race_room_view(room: RaceRoom, token: str | None = None) -> dict[str, Any]:
     update_race_bots(room)
     ranked_players = sorted(
         enumerate(room.players),
-        key=lambda item: (not item[1].finished, item[1].elapsed if item[1].elapsed is not None else float("inf"), -item[1].position),
+        key=lambda item: (
+            not item[1].finished,
+            (item[1].elapsed if item[1].elapsed is not None else float("inf")) if item[1].finished else -item[1].position,
+            item[0],
+        ),
     )
     leaderboard = [
         {

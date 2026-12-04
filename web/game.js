@@ -41,6 +41,19 @@ let partyJoining = false;
 let partySeenGame = "";
 const partyLobby = $("#party-lobby");
 
+function hideGameLobbies() {
+  for (const element of [lobby, raceLobby, $("#shooter-lobby"), $("#bomber-lobby"), partyLobby]) element.hidden = true;
+  status.hidden = true;
+}
+
+function showGameMenu() {
+  hideGameLobbies();
+  gameMenu.hidden = false;
+  $("#back-to-menu").hidden = true;
+  $("#back-to-party").hidden = true;
+  if (party) { showParty(); renderParty(); }
+}
+
 function showParty() {
   gameMenu.hidden = true;
   lobby.hidden = true;
@@ -225,39 +238,18 @@ $('.game-option.available[data-game="racing"]').addEventListener("click", openRa
 $('.game-option.available[data-game="shooter"]').addEventListener("click", openShooter);
 $('.game-option.available[data-game="bomber"]').addEventListener("click", openBomber);
 $("#back-to-menu").addEventListener("click", () => {
-  if (!raceLobby.hidden) {
-    raceLobby.hidden = true;
-    gameMenu.hidden = false;
-    $("#back-to-menu").hidden = true;
-    return;
-  }
-  if (!$("#bomber-lobby").hidden) {
-    $("#bomber-lobby").hidden = true;
-    gameMenu.hidden = false;
-    $("#back-to-menu").hidden = true;
-    if (party) showParty();
-    return;
-  }
-  if (!$("#shooter-lobby").hidden) {
-    $("#shooter-lobby").hidden = true;
-    gameMenu.hidden = false;
-    $("#back-to-menu").hidden = true;
-    return;
-  }
   if (!$("#racing").hidden) window.dispatchEvent(new Event("race:exit"));
-  gameMenu.hidden = false;
-  lobby.hidden = true;
-  status.hidden = true;
-  $("#back-to-menu").hidden = true;
-  if (party) { showParty(); renderParty(); }
+  showGameMenu();
 });
 function openGame() {
+  hideGameLobbies();
   gameMenu.hidden = true;
   lobby.hidden = false;
   status.hidden = false;
   $("#back-to-menu").hidden = false;
 }
 function openRacing() {
+  hideGameLobbies();
   gameMenu.hidden = true;
   raceLobby.hidden = false;
   $("#back-to-menu").hidden = false;
@@ -268,7 +260,7 @@ function openRacing() {
 }
 function loadRaceModule() {
   if (!raceModulePromise) {
-    raceModulePromise = import("/race.js?v=audio-14").catch((error) => {
+    raceModulePromise = import("/race.js?v=maps-controls-16").catch((error) => {
       raceModulePromise = null;
       throw error;
     });
@@ -278,10 +270,7 @@ function loadRaceModule() {
 window.addEventListener("race:exit", () => leaveRaceRoom());
 window.addEventListener("race:closed", () => {
   $("#racing").hidden = true;
-  raceLobby.hidden = true;
-  gameMenu.hidden = false;
-  $("#back-to-menu").hidden = true;
-  if (party) { showParty(); renderParty(); }
+  showGameMenu();
 });
 
 $("#show-create").addEventListener("click", () => switchMode("create"));
@@ -356,6 +345,7 @@ function switchRaceMode(mode) {
 }
 /* ---------------------------------------------------------------- шутер --- */
 function openShooter() {
+  hideGameLobbies();
   gameMenu.hidden = true;
   $("#shooter-lobby").hidden = false;
   $("#back-to-menu").hidden = false;
@@ -363,6 +353,7 @@ function openShooter() {
   $("#shooter-lobby-status").textContent = "";
 }
 function openBomber() {
+  hideGameLobbies();
   gameMenu.hidden = true;
   $("#bomber-lobby").hidden = false;
   $("#back-to-menu").hidden = false;
@@ -444,7 +435,7 @@ document.addEventListener("keydown", (event) => {
 });
 function loadShooterModule() {
   if (!shooterModulePromise) {
-    shooterModulePromise = import("/shooter.js?v=audio-14").catch((error) => {
+    shooterModulePromise = import("/shooter.js?v=maps-controls-16").catch((error) => {
       shooterModulePromise = null;
       throw error;
     });
@@ -533,9 +524,9 @@ async function leaveShooterRoom() {
   }
   sessionStorage.removeItem("shooter-session");
   $("#shooter").hidden = true;
-  $("#shooter-lobby").hidden = false;
+  $("#shooter-lobby").hidden = true;
   document.body.style.overflow = "";
-  gameMenu.hidden = false;
+  showGameMenu();
   $("#back-to-menu").hidden = true;
   if (party) { showParty(); renderParty(); }
 }
@@ -547,9 +538,9 @@ window.addEventListener("shooter:closed", () => {
     shooterModulePromise.then((module) => module.stopShooter()).catch(() => {});
   }
   $("#shooter").hidden = true;
-  $("#shooter-lobby").hidden = false;
+  $("#shooter-lobby").hidden = true;
   document.body.style.overflow = "";
-  gameMenu.hidden = false;
+  showGameMenu();
   $("#back-to-menu").hidden = true;
   $("#shooter-lobby-status").textContent = "Комната закрыта.";
   if (party) { showParty(); renderParty(); }
